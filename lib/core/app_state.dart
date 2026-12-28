@@ -1,0 +1,611 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../drivers/flashforge_lan_driver.dart';
+import '../drivers/moonraker_driver.dart';
+import '../drivers/printer_driver.dart';
+import '../theme/roamforge_theme.dart';
+import 'models/gcode_script.dart';
+import 'models/printer_models.dart';
+import 'models/temp_preset.dart';
+import 'security/hybrid_encrypted_store.dart';
+
+class AppState extends ChangeNotifier {
+  static const _kPrintersKey = 'rf_printers_v1';
+  static const _kActivePrinterIdKey = 'rf_active_printer_id';
+  static const _kScriptsKey = 'rf_gcode_scripts_v1';
+  static const _kTempPresetsKey = 'rf_temp_presets_v1';
+  static const _kThemeModeKey = 'rf_theme_mode';
+  static const _kPureBlackKey = 'rf_pure_black';
+  static const _kUseDynamicColorKey = 'rf_dynamic_color';
+  static const _kSeedColorKey = 'rf_seed_color';
+  static const _kSliceMachineIdxKey = 'rf_slice_machine_idx';
+  static const _kSliceFilamentIdxKey = 'rf_slice_filament_idx';
+  static const _kSliceProcessKey = 'rf_slice_process';
+  static const _kRemoteSlicerUrlKey = 'rf_remote_slicer_url';
+  static const _kSliceLayerHeightKey = 'rf_slice_layer_height';
+  static const _kSliceInitialLayerKey = 'rf_slice_initial_layer';
+  static const _kSliceSeamKey = 'rf_slice_seam';
+  static const _kSliceInfillKey = 'rf_slice_infill';
+  static const _kSliceInfillPatternKey = 'rf_slice_infill_pattern';
+  static const _kSliceWallLoopsKey = 'rf_slice_wall_loops';
+  static const _kSliceTopLayersKey = 'rf_slice_top_layers';
+  static const _kSliceBottomLayersKey = 'rf_slice_bottom_layers';
+  static const _kSliceOuterSpeedKey = 'rf_slice_outer_speed';
+  static const _kSliceInnerSpeedKey = 'rf_slice_inner_speed';
+  static const _kSliceInfillSpeedKey = 'rf_slice_infill_speed';
+  static const _kSliceTravelSpeedKey = 'rf_slice_travel_speed';
+  static const _kSliceSupportsKey = 'rf_slice_supports';
+  static const _kSliceSupportTypeKey = 'rf_slice_support_type';
+  static const _kSliceSupportAngleKey = 'rf_slice_support_angle';
+  static const _kSliceSupportPlateOnlyKey = 'rf_slice_support_plate_only';
+  static const _kSliceBrimTypeKey = 'rf_slice_brim_type';
+  static const _kSliceBrimWidthKey = 'rf_slice_brim_width';
+  static const _kSliceSkirtLoopsKey = 'rf_slice_skirt_loops';
+  static const _kSliceNozzleTempKey = 'rf_slice_nozzle_temp';
+  static const _kSliceBedTempKey = 'rf_slice_bed_temp';
+  static const _kSliceFanMaxKey = 'rf_slice_fan_max';
+
+  final HybridEncryptedStore _store;
+
+  AppState({HybridEncryptedStore? store})
+      : _store = store ?? HybridEncryptedStore();
+
+  List<PrinterConfig> _printers = [];
+  String? _activePrinterId;
+  PrinterDriver? _driver;
+  StreamSubscription<PrinterTelemetry>? _telemetrySub;
+  StreamSubscription<ConsoleEntry>? _consoleSub;
+
+  PrinterTelemetry _telemetry = const PrinterTelemetry();
+  ConnectionStateStatus _lastConnection = ConnectionStateStatus.disconnected;
+  final List<ConsoleEntry> _consoleLogs = [];
+  List<RemoteGcodeFile> _files = [];
+  List<GcodeScript> _scripts = [];
+  List<TempPreset> _tempPresets = [];
+  bool _loadingFiles = false;
+  String? _filesError;
+
+  ThemeMode _themeMode = ThemeMode.dark;
+  bool _pureBlack = false;
+  bool _useDynamicColor = false;
+  Color _seedColor = RoamForgeTheme.defaultSeed;
+  int _sliceMachineIndex = 0;
+  int _sliceFilamentIndex = 0;
+  String? _sliceProcess;
+  String _remoteSlicerUrl = '';
+  double _sliceLayerHeight = 0.20;
+  double _sliceInitialLayerHeight = 0.20;
+  String _sliceSeamPosition = 'aligned';
+  int _sliceInfillPercent = 15;
+  String _sliceInfillPattern = 'gyroid';
+  int _sliceWallLoops = 3;
+  int _sliceTopLayers = 4;
+  int _sliceBottomLayers = 3;
+  int _sliceOuterWallSpeed = 120;
+  int _sliceInnerWallSpeed = 200;
+  int _sliceInfillSpeed = 250;
+  int _sliceTravelSpeed = 400;
+  bool _sliceSupports = false;
+  String _sliceSupportType = 'tree(auto)';
+  int _sliceSupportAngle = 30;
+  bool _sliceSupportPlateOnly = false;
+  String _sliceBrimType = 'no_brim';
+  double _sliceBrimWidth = 5.0;
+  int _sliceSkirtLoops = 1;
+  int _sliceNozzleTemp = 210;
+  int _sliceBedTemp = 60;
+  int _sliceFanMaxSpeed = 100;
+
+  bool _initialized = false;
+
+  bool get initialized => _initialized;
+  List<PrinterConfig> get printers => List.unmodifiable(_printers);
+  PrinterConfig? get activePrinter {
+    if (_printers.isEmpty) return null;
+    return _printers.firstWhere(
+      (p) => p.id == _activePrinterId,
+      orElse: () => _printers.first,
+    );
+  }
+
+  PrinterDriver? get driver => _driver;
+  PrinterTelemetry get telemetry => _telemetry;
+  List<ConsoleEntry> get consoleLogs => List.unmodifiable(_consoleLogs);
+  List<RemoteGcodeFile> get files => List.unmodifiable(_files);
+  List<GcodeScript> get scripts => List.unmodifiable(_scripts);
+  List<TempPreset> get tempPresets => List.unmodifiable(_tempPresets);
+  bool get loadingFiles => _loadingFiles;
+  String? get filesError => _filesError;
+
+  ThemeMode get themeMode => _themeMode;
+  bool get pureBlack => _pureBlack;
+  bool get useDynamicColor => _useDynamicColor;
+  Color get seedColor => _seedColor;
+  int get sliceMachineIndex => _sliceMachineIndex;
+  int get sliceFilamentIndex => _sliceFilamentIndex;
+  String? get sliceProcess => _sliceProcess;
+  String get remoteSlicerUrl => _remoteSlicerUrl;
+  double get sliceLayerHeight => _sliceLayerHeight;
+  double get sliceInitialLayerHeight => _sliceInitialLayerHeight;
+  String get sliceSeamPosition => _sliceSeamPosition;
+  int get sliceInfillPercent => _sliceInfillPercent;
+  String get sliceInfillPattern => _sliceInfillPattern;
+  int get sliceWallLoops => _sliceWallLoops;
+  int get sliceTopLayers => _sliceTopLayers;
+  int get sliceBottomLayers => _sliceBottomLayers;
+  int get sliceOuterWallSpeed => _sliceOuterWallSpeed;
+  int get sliceInnerWallSpeed => _sliceInnerWallSpeed;
+  int get sliceInfillSpeed => _sliceInfillSpeed;
+  int get sliceTravelSpeed => _sliceTravelSpeed;
+  bool get sliceSupports => _sliceSupports;
+  String get sliceSupportType => _sliceSupportType;
+  int get sliceSupportAngle => _sliceSupportAngle;
+  bool get sliceSupportPlateOnly => _sliceSupportPlateOnly;
+  String get sliceBrimType => _sliceBrimType;
+  double get sliceBrimWidth => _sliceBrimWidth;
+  int get sliceSkirtLoops => _sliceSkirtLoops;
+  int get sliceNozzleTemp => _sliceNozzleTemp;
+  int get sliceBedTemp => _sliceBedTemp;
+  int get sliceFanMaxSpeed => _sliceFanMaxSpeed;
+
+  Future<void> init() async {
+    if (!_store.isInitialized) {
+      await _store.init();
+    }
+
+    final rawPrinters = await _store.readString(_kPrintersKey);
+    if (rawPrinters != null && rawPrinters.isNotEmpty) {
+      try {
+        _printers = PrinterConfig.decodeList(rawPrinters);
+      } catch (_) {
+        _printers = [];
+      }
+    } else {
+      _printers = [];
+    }
+
+    final savedActive = await _store.readString(_kActivePrinterIdKey);
+    _activePrinterId =
+        _printers.any((p) => p.id == savedActive) ? savedActive : (_printers.isNotEmpty ? _printers.first.id : null);
+    final themeIdx = await _store.readInt(_kThemeModeKey);
+    _themeMode = ThemeMode.values[themeIdx ?? ThemeMode.dark.index];
+    _pureBlack = await _store.readBool(_kPureBlackKey) ?? false;
+    _useDynamicColor = await _store.readBool(_kUseDynamicColorKey) ?? false;
+    final seedVal = await _store.readInt(_kSeedColorKey);
+    if (seedVal != null) _seedColor = Color(seedVal);
+    _sliceMachineIndex = await _store.readInt(_kSliceMachineIdxKey) ?? 0;
+    _sliceFilamentIndex = await _store.readInt(_kSliceFilamentIdxKey) ?? 0;
+    _sliceProcess = await _store.readString(_kSliceProcessKey);
+    _remoteSlicerUrl = await _store.readString(_kRemoteSlicerUrlKey) ?? '';
+    final lh = await _store.readString(_kSliceLayerHeightKey);
+    _sliceLayerHeight = double.tryParse(lh ?? '') ?? 0.20;
+    final ilh = await _store.readString(_kSliceInitialLayerKey);
+    _sliceInitialLayerHeight = double.tryParse(ilh ?? '') ?? 0.20;
+    _sliceSeamPosition = await _store.readString(_kSliceSeamKey) ?? 'aligned';
+    _sliceInfillPercent = await _store.readInt(_kSliceInfillKey) ?? 15;
+    _sliceInfillPattern = await _store.readString(_kSliceInfillPatternKey) ?? 'gyroid';
+    _sliceWallLoops = await _store.readInt(_kSliceWallLoopsKey) ?? 3;
+    _sliceTopLayers = await _store.readInt(_kSliceTopLayersKey) ?? 4;
+    _sliceBottomLayers = await _store.readInt(_kSliceBottomLayersKey) ?? 3;
+    _sliceOuterWallSpeed = await _store.readInt(_kSliceOuterSpeedKey) ?? 120;
+    _sliceInnerWallSpeed = await _store.readInt(_kSliceInnerSpeedKey) ?? 200;
+    _sliceInfillSpeed = await _store.readInt(_kSliceInfillSpeedKey) ?? 250;
+    _sliceTravelSpeed = await _store.readInt(_kSliceTravelSpeedKey) ?? 400;
+    _sliceSupports = await _store.readBool(_kSliceSupportsKey) ?? false;
+    _sliceSupportType = await _store.readString(_kSliceSupportTypeKey) ?? 'tree(auto)';
+    _sliceSupportAngle = await _store.readInt(_kSliceSupportAngleKey) ?? 30;
+    _sliceSupportPlateOnly = await _store.readBool(_kSliceSupportPlateOnlyKey) ?? false;
+    _sliceBrimType = await _store.readString(_kSliceBrimTypeKey) ?? 'no_brim';
+    final bw = await _store.readString(_kSliceBrimWidthKey);
+    _sliceBrimWidth = double.tryParse(bw ?? '') ?? 5.0;
+    _sliceSkirtLoops = await _store.readInt(_kSliceSkirtLoopsKey) ?? 1;
+    _sliceNozzleTemp = await _store.readInt(_kSliceNozzleTempKey) ?? 210;
+    _sliceBedTemp = await _store.readInt(_kSliceBedTempKey) ?? 60;
+    _sliceFanMaxSpeed = await _store.readInt(_kSliceFanMaxKey) ?? 100;
+
+    final rawScripts = await _store.readString(_kScriptsKey);
+    if (rawScripts != null && rawScripts.isNotEmpty) {
+      try {
+        _scripts = GcodeScript.decodeList(rawScripts);
+      } catch (_) {
+        _scripts = [];
+      }
+    }
+
+    final rawTempPresets = await _store.readString(_kTempPresetsKey);
+    if (rawTempPresets != null && rawTempPresets.isNotEmpty) {
+      try {
+        _tempPresets = TempPreset.decodeList(rawTempPresets);
+      } catch (_) {
+        _tempPresets = [];
+      }
+    }
+
+    _initialized = true;
+    _bindDriver(autoConnect: false);
+    notifyListeners();
+  }
+
+  PrinterDriver _createDriver(PrinterConfig cfg) {
+    return switch (cfg.protocol) {
+      PrinterProtocol.moonraker => MoonrakerDriver(cfg),
+      PrinterProtocol.flashforgeLan => FlashforgeLanDriver(cfg),
+    };
+  }
+
+  void _bindDriver({bool autoConnect = false}) {
+    _telemetrySub?.cancel();
+    _consoleSub?.cancel();
+    _driver?.dispose();
+    _driver = null;
+
+    final cfg = activePrinter;
+    if (cfg == null) return;
+
+    _driver = _createDriver(cfg);
+    _telemetry = _driver!.currentTelemetry;
+    _lastConnection = _telemetry.connection;
+    _telemetrySub = _driver!.telemetryStream.listen((t) {
+      final justConnected = _lastConnection != ConnectionStateStatus.connected &&
+          t.connection == ConnectionStateStatus.connected;
+      _lastConnection = t.connection;
+      _telemetry = t;
+      notifyListeners();
+      if (justConnected) {
+        unawaited(_runAutoExecuteScripts());
+      }
+    });
+    _consoleSub = _driver!.consoleStream.listen((entry) {
+      _consoleLogs.add(entry);
+      if (_consoleLogs.length > 200) {
+        _consoleLogs.removeRange(0, _consoleLogs.length - 200);
+      }
+      notifyListeners();
+    });
+
+    if (autoConnect) {
+      unawaited(connect());
+    }
+  }
+
+  Future<void> _savePrinters() async {
+    await _store.writeString(_kPrintersKey, PrinterConfig.encodeList(_printers));
+    if (_activePrinterId != null) {
+      await _store.writeString(_kActivePrinterIdKey, _activePrinterId!);
+    } else {
+      await _store.delete(_kActivePrinterIdKey);
+    }
+  }
+
+  Future<void> selectPrinter(String id, {bool autoConnect = false}) async {
+    if (_activePrinterId == id) return;
+    _activePrinterId = id;
+    _files = [];
+    _filesError = null;
+    _consoleLogs.clear();
+    _bindDriver(autoConnect: autoConnect);
+    await _savePrinters();
+    notifyListeners();
+  }
+
+  Future<void> upsertPrinter(PrinterConfig config, {bool makeActive = false}) async {
+    final idx = _printers.indexWhere((p) => p.id == config.id);
+    if (idx >= 0) {
+      _printers[idx] = config;
+    } else {
+      _printers.add(config);
+    }
+    if (makeActive || _activePrinterId == config.id) {
+      _activePrinterId = config.id;
+      _bindDriver(autoConnect: false);
+    }
+    await _savePrinters();
+    notifyListeners();
+  }
+
+  Future<void> deletePrinter(String id) async {
+    _printers.removeWhere((p) => p.id == id);
+    if (_activePrinterId == id) {
+      _activePrinterId = _printers.isNotEmpty ? _printers.first.id : null;
+      _telemetry = const PrinterTelemetry();
+      _files = [];
+      _filesError = null;
+      _consoleLogs.clear();
+      _bindDriver(autoConnect: false);
+    }
+    await _savePrinters();
+    notifyListeners();
+  }
+
+  Future<void> connect() async {
+    await _driver?.connect();
+  }
+
+  Future<void> disconnect() async {
+    await _driver?.disconnect();
+  }
+
+  Future<void> refreshFiles() async {
+    final d = _driver;
+    if (d == null) return;
+    _loadingFiles = true;
+    _filesError = null;
+    notifyListeners();
+    try {
+      _files = await d.listFiles();
+    } catch (e) {
+      _filesError = e.toString();
+    } finally {
+      _loadingFiles = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeMode = mode;
+    notifyListeners();
+    await _store.writeInt(_kThemeModeKey, mode.index);
+  }
+
+  Future<void> setPureBlack(bool value) async {
+    _pureBlack = value;
+    notifyListeners();
+    await _store.writeBool(_kPureBlackKey, value);
+  }
+
+  Future<void> setUseDynamicColor(bool value) async {
+    _useDynamicColor = value;
+    notifyListeners();
+    await _store.writeBool(_kUseDynamicColorKey, value);
+  }
+
+  Future<void> setSeedColor(Color color) async {
+    _seedColor = color;
+    _useDynamicColor = false;
+    notifyListeners();
+    await _store.writeInt(_kSeedColorKey, color.toARGB32());
+    await _store.writeBool(_kUseDynamicColorKey, false);
+  }
+
+  Future<void> setSliceMachineIndex(int index) async {
+    _sliceMachineIndex = index;
+    notifyListeners();
+    await _store.writeInt(_kSliceMachineIdxKey, index);
+  }
+
+  Future<void> setSliceFilamentIndex(int index) async {
+    _sliceFilamentIndex = index;
+    notifyListeners();
+    await _store.writeInt(_kSliceFilamentIdxKey, index);
+  }
+
+  Future<void> setSliceProcess(String process) async {
+    _sliceProcess = process;
+    notifyListeners();
+    await _store.writeString(_kSliceProcessKey, process);
+  }
+
+  Future<void> setRemoteSlicerUrl(String url) async {
+    _remoteSlicerUrl = url.trim();
+    notifyListeners();
+    await _store.writeString(_kRemoteSlicerUrlKey, _remoteSlicerUrl);
+  }
+
+  Future<void> setSliceLayerHeight(double value) async {
+    _sliceLayerHeight = value;
+    notifyListeners();
+    await _store.writeString(_kSliceLayerHeightKey, value.toStringAsFixed(2));
+  }
+
+  Future<void> setSliceInitialLayerHeight(double value) async {
+    _sliceInitialLayerHeight = value;
+    notifyListeners();
+    await _store.writeString(_kSliceInitialLayerKey, value.toStringAsFixed(2));
+  }
+
+  Future<void> setSliceSeamPosition(String value) async {
+    _sliceSeamPosition = value;
+    notifyListeners();
+    await _store.writeString(_kSliceSeamKey, value);
+  }
+
+  Future<void> setSliceInfillPercent(int value) async {
+    _sliceInfillPercent = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceInfillKey, value);
+  }
+
+  Future<void> setSliceInfillPattern(String value) async {
+    _sliceInfillPattern = value;
+    notifyListeners();
+    await _store.writeString(_kSliceInfillPatternKey, value);
+  }
+
+  Future<void> setSliceWallLoops(int value) async {
+    _sliceWallLoops = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceWallLoopsKey, value);
+  }
+
+  Future<void> setSliceTopLayers(int value) async {
+    _sliceTopLayers = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceTopLayersKey, value);
+  }
+
+  Future<void> setSliceBottomLayers(int value) async {
+    _sliceBottomLayers = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceBottomLayersKey, value);
+  }
+
+  Future<void> setSliceOuterWallSpeed(int value) async {
+    _sliceOuterWallSpeed = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceOuterSpeedKey, value);
+  }
+
+  Future<void> setSliceInnerWallSpeed(int value) async {
+    _sliceInnerWallSpeed = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceInnerSpeedKey, value);
+  }
+
+  Future<void> setSliceInfillSpeed(int value) async {
+    _sliceInfillSpeed = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceInfillSpeedKey, value);
+  }
+
+  Future<void> setSliceTravelSpeed(int value) async {
+    _sliceTravelSpeed = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceTravelSpeedKey, value);
+  }
+
+  Future<void> setSliceSupports(bool value) async {
+    _sliceSupports = value;
+    notifyListeners();
+    await _store.writeBool(_kSliceSupportsKey, value);
+  }
+
+  Future<void> setSliceSupportType(String value) async {
+    _sliceSupportType = value;
+    notifyListeners();
+    await _store.writeString(_kSliceSupportTypeKey, value);
+  }
+
+  Future<void> setSliceSupportAngle(int value) async {
+    _sliceSupportAngle = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceSupportAngleKey, value);
+  }
+
+  Future<void> setSliceSupportPlateOnly(bool value) async {
+    _sliceSupportPlateOnly = value;
+    notifyListeners();
+    await _store.writeBool(_kSliceSupportPlateOnlyKey, value);
+  }
+
+  Future<void> setSliceBrimType(String value) async {
+    _sliceBrimType = value;
+    notifyListeners();
+    await _store.writeString(_kSliceBrimTypeKey, value);
+  }
+
+  Future<void> setSliceBrimWidth(double value) async {
+    _sliceBrimWidth = value;
+    notifyListeners();
+    await _store.writeString(_kSliceBrimWidthKey, value.toStringAsFixed(1));
+  }
+
+  Future<void> setSliceSkirtLoops(int value) async {
+    _sliceSkirtLoops = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceSkirtLoopsKey, value);
+  }
+
+  Future<void> setSliceNozzleTemp(int value) async {
+    _sliceNozzleTemp = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceNozzleTempKey, value);
+  }
+
+  Future<void> setSliceBedTemp(int value) async {
+    _sliceBedTemp = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceBedTempKey, value);
+  }
+
+  Future<void> setSliceFanMaxSpeed(int value) async {
+    _sliceFanMaxSpeed = value;
+    notifyListeners();
+    await _store.writeInt(_kSliceFanMaxKey, value);
+  }
+
+  Future<void> _saveTempPresets() async {
+    await _store.writeString(_kTempPresetsKey, TempPreset.encodeList(_tempPresets));
+  }
+
+  Future<void> upsertTempPreset(TempPreset preset) async {
+    final idx = _tempPresets.indexWhere((p) => p.id == preset.id);
+    if (idx >= 0) {
+      _tempPresets[idx] = preset;
+    } else {
+      _tempPresets.add(preset);
+    }
+    notifyListeners();
+    await _saveTempPresets();
+  }
+
+  Future<void> deleteTempPreset(String id) async {
+    _tempPresets.removeWhere((p) => p.id == id);
+    notifyListeners();
+    await _saveTempPresets();
+  }
+
+  Future<void> applyTempPreset(TempPreset preset) async {
+    final d = _driver;
+    if (d == null) return;
+    await d.setNozzleTemp(preset.nozzleTemp);
+    await d.setBedTemp(preset.bedTemp);
+  }
+
+  Future<void> _saveScripts() async {
+    await _store.writeString(_kScriptsKey, GcodeScript.encodeList(_scripts));
+  }
+
+  Future<void> upsertScript(GcodeScript script) async {
+    final idx = _scripts.indexWhere((s) => s.id == script.id);
+    if (idx >= 0) {
+      _scripts[idx] = script;
+    } else {
+      _scripts.add(script);
+    }
+    notifyListeners();
+    await _saveScripts();
+  }
+
+  Future<void> deleteScript(String id) async {
+    _scripts.removeWhere((s) => s.id == id);
+    notifyListeners();
+    await _saveScripts();
+  }
+
+  Future<void> toggleScriptAutoExecute(String id) async {
+    final idx = _scripts.indexWhere((s) => s.id == id);
+    if (idx < 0) return;
+    _scripts[idx] = _scripts[idx].copyWith(autoExecute: !_scripts[idx].autoExecute);
+    notifyListeners();
+    await _saveScripts();
+  }
+
+  Future<void> runScript(GcodeScript script) async {
+    final d = _driver;
+    if (d == null || script.gcode.trim().isEmpty) return;
+    await d.sendGcode(script.gcode.trim());
+  }
+
+  Future<void> _runAutoExecuteScripts() async {
+    final autoScripts = _scripts.where((s) => s.autoExecute).toList();
+    for (final script in autoScripts) {
+      _consoleLogs.add(ConsoleEntry(
+        timestamp: DateTime.now(),
+        message: 'Auto-executing script: ${script.name}',
+        isOutgoing: true,
+      ));
+      notifyListeners();
+      await runScript(script);
+    }
+  }
+
+  @override
+  void dispose() {
+    _telemetrySub?.cancel();
+    _consoleSub?.cancel();
+    _driver?.dispose();
+    super.dispose();
+  }
+}

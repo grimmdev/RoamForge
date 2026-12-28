@@ -1,0 +1,1151 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/app_state.dart';
+import '../../core/dependency_manager.dart';
+import '../../core/models/printer_models.dart';
+import '../../profiles/flashforge_presets.dart';
+import '../../slicer/gcode_parser.dart';
+import '../../slicer/slicer_service.dart';
+import '../../slicer/stl_parser.dart';
+import '../widgets/build_plate_viewport.dart';
+
+enum _SliceTab { plate, settings, files }
+
+const _brimTypeLabels = <String, String>{
+  'no_brim': 'No Brim',
+  'outer_only': 'Outer Only',
+  'inner_only': 'Inner Only',
+  'outer_and_inner': 'Outer & Inner',
+  'auto_brim': 'Auto Brim',
+};
+
+const _supportTypeLabels = <String, String>{
+  'tree(auto)': 'Tree (Auto)',
+  'normal(auto)': 'Normal (Auto)',
+};
+
+const _seamPositionLabels = <String, String>{
+  'aligned': 'Aligned',
+  'nearest': 'Nearest',
+  'back': 'Back',
+  'random': 'Random',
+};
+
+const _infillPatternLabels = <String, String>{
+  'gyroid': 'Gyroid',
+  'grid': 'Grid',
+  'cubic': 'Cubic',
+  'rectilinear': 'Rectilinear',
+  'honeycomb': 'Honeycomb',
+  'triangles': 'Triangles',
+  'lightning': 'Lightning',
+};
+
+class FilesSliceScreen extends StatefulWidget {
+  const FilesSliceScreen({super.key});
+
+  @override
+  State<FilesSliceScreen> createState() => _FilesSliceScreenState();
+}
+
+class _FilesSliceScreenState extends State<FilesSliceScreen> {
+  _SliceTab _tab = _SliceTab.plate;
+
+  StlMesh? _mesh;
+  Uint8List? _meshBytes;
+  double _meshScale = 1.0;
+  double _meshRotationZ = 0.0;
+  bool _wireframe = false;
+
+  GcodeToolpath? _toolpath;
+  Uint8List? _gcodeBytes;
+  int _maxVisibleLayer = 0;
+  bool _showTravel = false;
+
+  bool _slicing = false;
+  bool _uploading = false;
+  final List<String> _sliceLogs = [];
+  String? _sliceError;
+
+  final _remoteUrlCtrl = TextEditingController();
+  bool _urlSeeded = false;
+
+  @override
+  void dispose() {
+    _remoteUrlCtrl.dispose();
+    super.dispose();
+  }
+
+  (double, double, double) _parseBuildVolume(String buildVolume) {
+    final nums = RegExp(r'\d+')
+        .allMatches(buildVolume)
+        .map((m) => double.tryParse(m.group(0)!) ?? 220.0)
+        .toList();
+    if (nums.length >= 3) return (nums[0], nums[1], nums[2]);
+    if (nums.length >= 2) return (nums[0], nums[1], 220.0);
+    return (220.0, 220.0, 220.0);
+  }
+
+  Future<void> _pickStl() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['stl', 'STL'],
+    );
+    if (files.isEmpty) return;
+    final picked = files.first;
+    final bytes = await picked.xFile.readAsBytes();
+
+    final parsed = StlParser.parse(bytes, name: picked.name);
+    if (!mounted) return;
+    setState(() {
+      _mesh = parsed;
+      _meshBytes = bytes;
+      _meshScale = 1.0;
+      _meshRotationZ = 0.0;
+      _toolpath = null;
+      _gcodeBytes = null;
+      _sliceError = null;
+    });
+  }
+
+  Future<void> _pickGcode() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['gcode', 'gco', 'GCODE'],
+    );
+    if (files.isEmpty) return;
+    final picked = files.first;
+    final bytes = await picked.xFile.readAsBytes();
+
+    final text = utf8.decode(bytes, allowMalformed: true);
+    final tp = GcodeParser.parse(text, name: picked.name);
+    if (!mounted) return;
+    setState(() {
+      _toolpath = tp;
+      _gcodeBytes = bytes;
+      _maxVisibleLayer = tp.layers.isEmpty ? 0 : tp.layers.length - 1;
+      _sliceError = null;
+    });
+  }
+
+  Future<void> _runSlice(AppState state, DependencyManager deps) async {
+    final mesh = _mesh;
+    final bytes = _meshBytes;
+    if (mesh == null || bytes == null) return;
+
+    setState(() {
+      _slicing = true;
+      _sliceError = null;
+      _sliceLogs.clear();
+    });
+
+    try {
+      final selectedMachine =
+          state.sliceMachineIndex.clamp(0, FlashForgePresets.machines.length - 1);
+      final machine = FlashForgePresets.machines[selectedMachine];
+      final (pw, pd, ph) = _parseBuildVolume(machine.buildVolume);
+      final orcaItem = deps.itemFor(DependencyId.orcaSlicerEngine);
+      final result = await SlicerService.sliceModel(
+        filename: mesh.name,
+        modelBytes: bytes,
+        orcaExecutablePath: orcaItem.installPath,
+        options: SliceJobOptions(
+          layerHeight: state.sliceLayerHeight,
+          initialLayerHeight: state.sliceInitialLayerHeight,
+          seamPosition: state.sliceSeamPosition,
+          wallLoops: state.sliceWallLoops,
+          topShellLayers: state.sliceTopLayers,
+          bottomShellLayers: state.sliceBottomLayers,
+          infillPercent: state.sliceInfillPercent,
+          infillPattern: state.sliceInfillPattern,
+          outerWallSpeed: state.sliceOuterWallSpeed,
+          innerWallSpeed: state.sliceInnerWallSpeed,
+          infillSpeed: state.sliceInfillSpeed,
+          travelSpeed: state.sliceTravelSpeed,
+          enableSupports: state.sliceSupports,
+          supportType: state.sliceSupportType,
+          supportThresholdAngle: state.sliceSupportAngle,
+          supportOnBuildPlateOnly: state.sliceSupportPlateOnly,
+          brimType: state.sliceBrimType,
+          brimWidth: state.sliceBrimWidth,
+          skirtLoops: state.sliceSkirtLoops,
+          nozzleTemp: state.sliceNozzleTemp,
+          bedTemp: state.sliceBedTemp,
+          fanMaxSpeed: state.sliceFanMaxSpeed,
+          gcodeFlavor: machine.gcodeFlavor,
+          plateWidth: pw,
+          plateDepth: pd,
+          plateHeight: ph,
+          nozzleDiameter: machine.nozzleDiameter,
+          startGcode: machine.startGcode,
+          endGcode: machine.endGcode,
+          scale: _meshScale,
+          rotationZDeg: _meshRotationZ,
+          remoteSlicerUrl: state.remoteSlicerUrl,
+        ),
+        onLog: (line) {
+          if (mounted) {
+            setState(() => _sliceLogs.add(line));
+          }
+        },
+      );
+
+      final parsed = GcodeParser.parse(
+        utf8.decode(result.gcodeBytes, allowMalformed: true),
+        name: result.gcodeFilename,
+      );
+      if (!mounted) return;
+      setState(() {
+        _toolpath = parsed;
+        _gcodeBytes = result.gcodeBytes;
+        _maxVisibleLayer = parsed.layers.isEmpty ? 0 : parsed.layers.length - 1;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _sliceError = e.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _slicing = false);
+      }
+    }
+  }
+
+  Future<void> _uploadGcode(AppState state, {required bool startPrint}) async {
+    final bytes = _gcodeBytes;
+    final tp = _toolpath;
+    final driver = state.driver;
+    if (bytes == null || tp == null || driver == null) return;
+
+    setState(() => _uploading = true);
+    try {
+      await driver.uploadFile(
+        tp.name,
+        bytes,
+        startAfterUpload: startPrint,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            startPrint
+                ? 'Uploaded & started ${tp.name}'
+                : 'Uploaded ${tp.name} to printer',
+          ),
+        ),
+      );
+      await state.refreshFiles();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Upload failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final deps = context.watch<DependencyManager>();
+    final t = state.telemetry;
+    final scheme = Theme.of(context).colorScheme;
+    final connected = t.connection == ConnectionStateStatus.connected;
+
+    if (!_urlSeeded) {
+      _remoteUrlCtrl.text = state.remoteSlicerUrl;
+      _urlSeeded = true;
+    }
+
+    final selectedMachine =
+        state.sliceMachineIndex.clamp(0, FlashForgePresets.machines.length - 1);
+    final selectedFilament =
+        state.sliceFilamentIndex.clamp(0, FlashForgePresets.filaments.length - 1);
+    final selectedProcess = (state.sliceProcess != null &&
+            FlashForgePresets.processPresets.contains(state.sliceProcess))
+        ? state.sliceProcess!
+        : FlashForgePresets.processPresets[3];
+    final machine = FlashForgePresets.machines[selectedMachine];
+    final filament = FlashForgePresets.filaments[selectedFilament];
+    final (plateW, plateD, _) = _parseBuildVolume(machine.buildVolume);
+
+    return CustomScrollView(
+      slivers: [
+        SliverAppBar(
+          floating: true,
+          title: const Text('Slice Workspace'),
+          actions: [
+            if (_tab == _SliceTab.files)
+              IconButton(
+                tooltip: 'Refresh printer files',
+                onPressed: connected ? () => state.refreshFiles() : null,
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+          ],
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+          sliver: SliverList.list(
+            children: [
+              // Workspace View Switcher
+              SegmentedButton<_SliceTab>(
+                segments: const [
+                  ButtonSegment(
+                    value: _SliceTab.plate,
+                    icon: Icon(Icons.view_in_ar_rounded),
+                    label: Text('Plate'),
+                  ),
+                  ButtonSegment(
+                    value: _SliceTab.settings,
+                    icon: Icon(Icons.tune_rounded),
+                    label: Text('Settings'),
+                  ),
+                  ButtonSegment(
+                    value: _SliceTab.files,
+                    icon: Icon(Icons.folder_outlined),
+                    label: Text('Files'),
+                  ),
+                ],
+                selected: {_tab},
+                onSelectionChanged: (sel) {
+                  final next = sel.first;
+                  setState(() => _tab = next);
+                  if (next == _SliceTab.files && connected && !state.loadingFiles) {
+                    state.refreshFiles();
+                  }
+                },
+              ),
+              const SizedBox(height: 16),
+
+              if (_tab == _SliceTab.plate) ...[
+                // 3D Interactive Build Plate Viewport
+                BuildPlateViewport(
+                  plateWidth: plateW,
+                  plateDepth: plateD,
+                  mesh: _mesh,
+                  meshScale: _meshScale,
+                  meshRotationZDeg: _meshRotationZ,
+                  toolpath: _toolpath,
+                  maxVisibleLayer: _maxVisibleLayer,
+                  showTravelMoves: _showTravel,
+                  wireframe: _wireframe,
+                ),
+                const SizedBox(height: 12),
+
+                // Import & View Mode Actions
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _pickStl,
+                      icon: const Icon(Icons.file_upload_outlined),
+                      label: const Text('Import STL'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: _pickGcode,
+                      icon: const Icon(Icons.route_rounded),
+                      label: const Text('Preview G-Code'),
+                    ),
+                    if (_mesh != null && _toolpath == null)
+                      FilterChip(
+                        avatar: const Icon(Icons.grid_4x4_rounded, size: 16),
+                        label: const Text('Wireframe'),
+                        selected: _wireframe,
+                        onSelected: (v) => setState(() => _wireframe = v),
+                      ),
+                    if (_toolpath != null)
+                      FilterChip(
+                        avatar: const Icon(Icons.timeline_rounded, size: 16),
+                        label: const Text('Travel'),
+                        selected: _showTravel,
+                        onSelected: (v) => setState(() => _showTravel = v),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                // Quick Slice Settings Bar (always visible on Plate tab)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.tune_rounded, size: 18),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'Quick Slice Settings',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () => setState(() => _tab = _SliceTab.settings),
+                              child: const Text('All Settings'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            ActionChip(
+                              label: Text('${state.sliceLayerHeight.toStringAsFixed(2)} mm'),
+                              onPressed: () => setState(() => _tab = _SliceTab.settings),
+                            ),
+                            ActionChip(
+                              label: Text(
+                                '${state.sliceInfillPercent}% ${_infillPatternLabels[state.sliceInfillPattern] ?? state.sliceInfillPattern}',
+                              ),
+                              onPressed: () => setState(() => _tab = _SliceTab.settings),
+                            ),
+                            FilterChip(
+                              label: const Text('Supports'),
+                              selected: state.sliceSupports,
+                              onSelected: state.setSliceSupports,
+                            ),
+                            if (state.sliceSupports) ...[
+                              ActionChip(
+                                label: Text(
+                                  '${_supportTypeLabels[state.sliceSupportType] ?? state.sliceSupportType} • ${state.sliceSupportAngle}°',
+                                ),
+                                onPressed: () => setState(() => _tab = _SliceTab.settings),
+                              ),
+                            ],
+                            FilterChip(
+                              label: Text(
+                                state.sliceBrimType == 'no_brim'
+                                    ? 'Brim'
+                                    : (_brimTypeLabels[state.sliceBrimType] ?? 'Brim'),
+                              ),
+                              selected: state.sliceBrimType != 'no_brim',
+                              onSelected: (v) =>
+                                  state.setSliceBrimType(v ? 'outer_only' : 'no_brim'),
+                            ),
+                            ActionChip(
+                              label: Text('${state.sliceNozzleTemp}°/${state.sliceBedTemp}°'),
+                              onPressed: () => setState(() => _tab = _SliceTab.settings),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Layer Preview Slider (when G-code is loaded)
+                if (_toolpath != null && _toolpath!.layers.isNotEmpty) ...[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.layers_rounded, size: 18),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Layer ${_maxVisibleLayer + 1} / ${_toolpath!.layers.length}',
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              const Spacer(),
+                              Text(
+                                '${(_toolpath!.estimatedFilamentMm / 1000).toStringAsFixed(2)} m filament',
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                              ),
+                            ],
+                          ),
+                          Slider(
+                            min: 0,
+                            max: (_toolpath!.layers.length - 1).toDouble().clamp(0, double.infinity),
+                            value: _maxVisibleLayer
+                                .toDouble()
+                                .clamp(0, (_toolpath!.layers.length - 1).toDouble()),
+                            onChanged: (v) => setState(() => _maxVisibleLayer = v.round()),
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.tonalIcon(
+                                  onPressed: (connected && !_uploading)
+                                      ? () => _uploadGcode(state, startPrint: false)
+                                      : null,
+                                  icon: const Icon(Icons.cloud_upload_outlined),
+                                  label: const Text('Upload'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: (connected && !_uploading)
+                                      ? () => _uploadGcode(state, startPrint: true)
+                                      : null,
+                                  icon: const Icon(Icons.print_rounded),
+                                  label: const Text('Upload & Print'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                // STL Transform Tools (when STL is loaded)
+                if (_mesh != null) ...[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.transform_rounded, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Model Transform (${_mesh!.size.x.toStringAsFixed(1)} × ${_mesh!.size.y.toStringAsFixed(1)} × ${_mesh!.size.z.toStringAsFixed(1)} mm)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              const Text('Scale'),
+                              const Spacer(),
+                              Text('${(_meshScale * 100).round()}%'),
+                            ],
+                          ),
+                          Slider(
+                            min: 0.25,
+                            max: 3.0,
+                            value: _meshScale,
+                            onChanged: (v) => setState(() => _meshScale = v),
+                          ),
+                          Row(
+                            children: [
+                              const Text('Rotate Z'),
+                              const Spacer(),
+                              Text('${_meshRotationZ.round()}°'),
+                            ],
+                          ),
+                          Slider(
+                            min: 0,
+                            max: 360,
+                            value: _meshRotationZ,
+                            onChanged: (v) => setState(() => _meshRotationZ = v),
+                          ),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: _slicing ? null : () => _runSlice(state, deps),
+                              icon: _slicing
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.auto_fix_high_rounded),
+                              label: Text(_slicing ? 'Slicing…' : 'Slice Model'),
+                            ),
+                          ),
+                          if (_sliceError != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              _sliceError!,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.error,
+                                  ),
+                            ),
+                          ],
+                          if (_sliceLogs.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            ExpansionTile(
+                              tilePadding: EdgeInsets.zero,
+                              title: const Text('Slicer Log'),
+                              children: [
+                                Container(
+                                  height: 120,
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerLowest,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: SingleChildScrollView(
+                                    child: Text(
+                                      _sliceLogs.join('\n'),
+                                      style: const TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ] else if (_tab == _SliceTab.settings) ...[
+                // 1. Quality
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Quality', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        _SliderRow(
+                          label: 'Layer Height',
+                          valueLabel: '${state.sliceLayerHeight.toStringAsFixed(2)} mm',
+                          min: 0.08,
+                          max: 0.32,
+                          divisions: 6,
+                          value: state.sliceLayerHeight.clamp(0.08, 0.32),
+                          onChanged: state.setSliceLayerHeight,
+                        ),
+                        _SliderRow(
+                          label: 'Initial Layer Height',
+                          valueLabel: '${state.sliceInitialLayerHeight.toStringAsFixed(2)} mm',
+                          min: 0.12,
+                          max: 0.32,
+                          divisions: 5,
+                          value: state.sliceInitialLayerHeight.clamp(0.12, 0.32),
+                          onChanged: state.setSliceInitialLayerHeight,
+                        ),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          initialValue: state.sliceSeamPosition,
+                          decoration: const InputDecoration(labelText: 'Seam Position'),
+                          items: _seamPositionLabels.entries
+                              .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) state.setSliceSeamPosition(v);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 2. Strength
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Strength', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        _SliderRow(
+                          label: 'Wall Loops',
+                          valueLabel: '${state.sliceWallLoops}',
+                          min: 1,
+                          max: 8,
+                          divisions: 7,
+                          value: state.sliceWallLoops.toDouble().clamp(1, 8),
+                          onChanged: (v) => state.setSliceWallLoops(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Top Shell Layers',
+                          valueLabel: '${state.sliceTopLayers}',
+                          min: 0,
+                          max: 10,
+                          divisions: 10,
+                          value: state.sliceTopLayers.toDouble().clamp(0, 10),
+                          onChanged: (v) => state.setSliceTopLayers(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Bottom Shell Layers',
+                          valueLabel: '${state.sliceBottomLayers}',
+                          min: 0,
+                          max: 10,
+                          divisions: 10,
+                          value: state.sliceBottomLayers.toDouble().clamp(0, 10),
+                          onChanged: (v) => state.setSliceBottomLayers(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Infill Density',
+                          valueLabel: '${state.sliceInfillPercent}%',
+                          min: 0,
+                          max: 100,
+                          divisions: 20,
+                          value: state.sliceInfillPercent.toDouble().clamp(0, 100),
+                          onChanged: (v) => state.setSliceInfillPercent(v.round()),
+                        ),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          initialValue: state.sliceInfillPattern,
+                          decoration: const InputDecoration(labelText: 'Infill Pattern'),
+                          items: _infillPatternLabels.entries
+                              .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) state.setSliceInfillPattern(v);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 3. Support
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Support', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Enable Supports'),
+                          value: state.sliceSupports,
+                          onChanged: state.setSliceSupports,
+                        ),
+                        if (state.sliceSupports) ...[
+                          DropdownButtonFormField<String>(
+                            initialValue: state.sliceSupportType,
+                            decoration: const InputDecoration(labelText: 'Support Type'),
+                            items: _supportTypeLabels.entries
+                                .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) state.setSliceSupportType(v);
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          _SliderRow(
+                            label: 'Threshold Angle',
+                            valueLabel: '${state.sliceSupportAngle}°',
+                            min: 10,
+                            max: 80,
+                            divisions: 14,
+                            value: state.sliceSupportAngle.toDouble().clamp(10, 80),
+                            onChanged: (v) => state.setSliceSupportAngle(v.round()),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('On Build Plate Only'),
+                            value: state.sliceSupportPlateOnly,
+                            onChanged: state.setSliceSupportPlateOnly,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 4. Plate Adhesion
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Plate Adhesion', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          initialValue: state.sliceBrimType,
+                          decoration: const InputDecoration(labelText: 'Brim Type'),
+                          items: _brimTypeLabels.entries
+                              .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) state.setSliceBrimType(v);
+                          },
+                        ),
+                        if (state.sliceBrimType != 'no_brim') ...[
+                          const SizedBox(height: 8),
+                          _SliderRow(
+                            label: 'Brim Width',
+                            valueLabel: '${state.sliceBrimWidth.toStringAsFixed(1)} mm',
+                            min: 1,
+                            max: 15,
+                            divisions: 14,
+                            value: state.sliceBrimWidth.clamp(1, 15),
+                            onChanged: state.setSliceBrimWidth,
+                          ),
+                        ],
+                        _SliderRow(
+                          label: 'Skirt Loops',
+                          valueLabel: '${state.sliceSkirtLoops}',
+                          min: 0,
+                          max: 5,
+                          divisions: 5,
+                          value: state.sliceSkirtLoops.toDouble().clamp(0, 5),
+                          onChanged: (v) => state.setSliceSkirtLoops(v.round()),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 5. Speed
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Speed', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        _SliderRow(
+                          label: 'Outer Wall',
+                          valueLabel: '${state.sliceOuterWallSpeed} mm/s',
+                          min: 30,
+                          max: 350,
+                          divisions: 32,
+                          value: state.sliceOuterWallSpeed.toDouble().clamp(30, 350),
+                          onChanged: (v) => state.setSliceOuterWallSpeed(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Inner Wall',
+                          valueLabel: '${state.sliceInnerWallSpeed} mm/s',
+                          min: 30,
+                          max: 400,
+                          divisions: 37,
+                          value: state.sliceInnerWallSpeed.toDouble().clamp(30, 400),
+                          onChanged: (v) => state.setSliceInnerWallSpeed(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Sparse Infill',
+                          valueLabel: '${state.sliceInfillSpeed} mm/s',
+                          min: 40,
+                          max: 500,
+                          divisions: 46,
+                          value: state.sliceInfillSpeed.toDouble().clamp(40, 500),
+                          onChanged: (v) => state.setSliceInfillSpeed(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Travel',
+                          valueLabel: '${state.sliceTravelSpeed} mm/s',
+                          min: 100,
+                          max: 600,
+                          divisions: 50,
+                          value: state.sliceTravelSpeed.toDouble().clamp(100, 600),
+                          onChanged: (v) => state.setSliceTravelSpeed(v.round()),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 6. Filament & Cooling
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Filament & Cooling', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        _SliderRow(
+                          label: 'Nozzle Temperature',
+                          valueLabel: '${state.sliceNozzleTemp}°C',
+                          min: 160,
+                          max: 300,
+                          divisions: 28,
+                          value: state.sliceNozzleTemp.toDouble().clamp(160, 300),
+                          onChanged: (v) => state.setSliceNozzleTemp(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Bed Temperature',
+                          valueLabel: '${state.sliceBedTemp}°C',
+                          min: 0,
+                          max: 120,
+                          divisions: 24,
+                          value: state.sliceBedTemp.toDouble().clamp(0, 120),
+                          onChanged: (v) => state.setSliceBedTemp(v.round()),
+                        ),
+                        _SliderRow(
+                          label: 'Max Fan Speed',
+                          valueLabel: '${state.sliceFanMaxSpeed}%',
+                          min: 0,
+                          max: 100,
+                          divisions: 20,
+                          value: state.sliceFanMaxSpeed.toDouble().clamp(0, 100),
+                          onChanged: (v) => state.setSliceFanMaxSpeed(v.round()),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 7. Printer & Profile Presets
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Machine & Profile', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                          initialValue: selectedMachine,
+                          decoration: const InputDecoration(labelText: 'Printer Machine'),
+                          items: [
+                            for (var i = 0; i < FlashForgePresets.machines.length; i++)
+                              DropdownMenuItem(
+                                value: i,
+                                child: Text(FlashForgePresets.machines[i].name),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) state.setSliceMachineIndex(v);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<String>(
+                          initialValue: selectedProcess,
+                          decoration: const InputDecoration(labelText: 'Process Quality'),
+                          items: FlashForgePresets.processPresets
+                              .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) state.setSliceProcess(v);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                          initialValue: selectedFilament,
+                          decoration: const InputDecoration(labelText: 'Filament Preset'),
+                          items: [
+                            for (var i = 0; i < FlashForgePresets.filaments.length; i++)
+                              DropdownMenuItem(
+                                value: i,
+                                child: Text(FlashForgePresets.filaments[i].name),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              state.setSliceFilamentIndex(v);
+                              final f = FlashForgePresets.filaments[v];
+                              state.setSliceNozzleTemp(f.nozzleTemp);
+                              state.setSliceBedTemp(f.bedTemp);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            Chip(label: Text(machine.buildVolume)),
+                            Chip(label: Text('Flavor: ${machine.gcodeFlavor}')),
+                            Chip(label: Text('PA: ${filament.pressureAdvance}')),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _remoteUrlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Remote Slicer Worker URL (Android / LAN)',
+                            hintText: 'Optional — leave blank to use local OrcaSlicer CLI',
+                          ),
+                          onChanged: state.setRemoteSlicerUrl,
+                        ),
+                        const SizedBox(height: 10),
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: const Text('Start & End G-Code Template'),
+                          children: [
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerLowest,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: SelectableText(
+                                '; --- START G-CODE ---\n${machine.startGcode}\n\n; --- END G-CODE ---\n${machine.endGcode}',
+                                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ] else ...[
+                // Remote Printer Files Tab
+                if (!connected)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Center(
+                        child: Text(
+                          'Connect to your printer to browse and start G-code files.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    ),
+                  )
+                else if (state.filesError != null)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(
+                        'Could not load files: ${state.filesError}',
+                        style: TextStyle(color: scheme.error),
+                      ),
+                    ),
+                  )
+                else if (state.files.isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          const Text('No files loaded yet.'),
+                          const SizedBox(height: 10),
+                          FilledButton.tonalIcon(
+                            onPressed: () => state.refreshFiles(),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('Load Files'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  ...state.files.map(
+                    (file) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        child: ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          leading: Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: scheme.secondaryContainer,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Icon(
+                              Icons.description_rounded,
+                              color: scheme.onSecondaryContainer,
+                            ),
+                          ),
+                          title: Text(
+                            file.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(file.formattedSize),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton.filledTonal(
+                                tooltip: 'Start print',
+                                onPressed: () => state.driver?.startPrint(file.name),
+                                icon: const Icon(Icons.play_arrow_rounded),
+                              ),
+                              IconButton(
+                                tooltip: 'Delete file',
+                                onPressed: () async {
+                                  await state.driver?.deleteFile(file.name);
+                                  await state.refreshFiles();
+                                },
+                                icon: const Icon(Icons.delete_outline_rounded),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SliderRow extends StatelessWidget {
+  final String label;
+  final String valueLabel;
+  final double min;
+  final double max;
+  final int divisions;
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  const _SliderRow({
+    required this.label,
+    required this.valueLabel,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Text(label),
+            const Spacer(),
+            Text(
+              valueLabel,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+        Slider(
+          min: min,
+          max: max,
+          divisions: divisions,
+          value: value,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+}

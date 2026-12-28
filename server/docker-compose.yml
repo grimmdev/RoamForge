@@ -1,0 +1,12 @@
+services:
+  roamforge-slice-server:
+    build: .
+    container_name: roamforge-slice-server
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    environment:
+      - USE_XVFB=1
+      - SLICE_TIMEOUT_SEC=180
+      # Uncomment to require an X-API-Key header on public deployments:
+      # - ROAMFORGE_API_KEY=change-me
