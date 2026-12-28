@@ -1,12 +1,12 @@
 # RoamForge
 
-RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, and Linux. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
+[![Latest Release](https://img.shields.io/github/v/release/grimmdev/RoamForge?label=release&style=flat-square)](https://github.com/grimmdev/RoamForge/releases/latest)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-blue?style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
+[![Server Image](https://img.shields.io/badge/docker-ghcr.io%2Fgrimmdev%2Froamforge--server-2496ED?style=flat-square)](https://github.com/grimmdev/RoamForge/pkgs/container/roamforge-server)
+[![GitHub](https://img.shields.io/badge/source-GitHub-181717?style=flat-square)](https://github.com/grimmdev/RoamForge)
+[![Ko-fi](https://img.shields.io/badge/support-Ko--fi-FF5E5B?style=flat-square)](https://ko-fi.com/grimmdev)
 
-## Downloads
-
-Pre-built releases for Android, Windows, and Linux are available on the [GitHub Releases](https://github.com/grimmdev/RoamForge/releases) page.
-
-If you want to support development, you can buy a coffee on [Ko-fi](https://ko-fi.com/grimmdev).
+RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, Linux, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
 
 ## What It Does
 
@@ -24,7 +24,7 @@ If you want to support development, you can buy a coffee on [Ko-fi](https://ko-f
 
 RoamForge slices using OrcaSlicer so print output stays reliable:
 
-1. **Self-hosted slice server (Android, Windows, Linux):** Run the headless Docker setup in [server/README.md](server/README.md), then paste its URL into the Slice workspace under **Machine & Profile**.
+1. **RoamForge Server (Android, Windows, Linux, Web):** Run the Docker setup in [server/README.md](server/README.md) for both the full web UI and built-in slicing. Mobile and desktop apps can point to it under **Slice Settings > Machine & Profile**.
 2. **Local OrcaSlicer (Windows, Linux):** If OrcaSlicer is installed on your computer, RoamForge can use it directly without a server.
 
 You can also open already-sliced G-code files to preview layers and upload them to your printer.
@@ -42,14 +42,9 @@ flutter pub get
 flutter run -d windows
 flutter run -d linux
 flutter run -d android
+flutter run -d chrome
 ```
 
 VS Code tasks are included in `.vscode/tasks.json` for building and running Windows, building and installing Android APKs, and running checks and tests.
 
-## Links
-
-- Source code: [github.com/grimmdev/RoamForge](https://github.com/grimmdev/RoamForge)
-- Latest builds: [GitHub Releases](https://github.com/grimmdev/RoamForge/releases)
-- Self-hosted slice server: [server/README.md](server/README.md)
-- Firmware and API notes: [RESEARCH.md](RESEARCH.md)
-- Support: [ko-fi.com/grimmdev](https://ko-fi.com/grimmdev)
+Background firmware and API notes are in [RESEARCH.md](RESEARCH.md).
