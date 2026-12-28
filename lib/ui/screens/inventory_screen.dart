@@ -363,6 +363,7 @@ class InventoryScreen extends StatelessWidget {
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(existing == null ? 'Add Spool' : 'Edit Spool'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,

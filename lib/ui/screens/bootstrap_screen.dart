@@ -64,35 +64,66 @@ class BootstrapScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
+                  LayoutBuilder(
+                    builder: (ctx, c) {
+                      final recheckBtn = OutlinedButton.icon(
                         onPressed: busy ? null : () => deps.checkAll(),
-                        icon: const Icon(Icons.refresh_rounded),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
                         label: const Text('Re-check'),
-                      ),
-                      const Spacer(),
-                      if (deps.hasMissing || deps.hasUpdates) ...[
-                        FilledButton.tonalIcon(
-                          onPressed: busy
-                              ? null
-                              : () => deps.installAllMissingOrOutdated(),
-                          icon: const Icon(Icons.download_rounded),
-                          label: Text(deps.hasUpdates ? 'Update All' : 'Install All'),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      FilledButton.icon(
+                      );
+                      final installBtn = (deps.hasMissing || deps.hasUpdates)
+                          ? FilledButton.tonalIcon(
+                              onPressed: busy
+                                  ? null
+                                  : () => deps.installAllMissingOrOutdated(),
+                              icon: const Icon(Icons.download_rounded, size: 18),
+                              label: Text(
+                                deps.hasUpdates ? 'Update All' : 'Install All',
+                              ),
+                            )
+                          : null;
+                      final continueBtn = FilledButton.icon(
                         onPressed: busy
                             ? null
                             : () async {
                                 await deps.markFirstRunComplete();
                                 onContinue();
                               },
-                        icon: const Icon(Icons.arrow_forward_rounded),
+                        icon: const Icon(Icons.arrow_forward_rounded, size: 18),
                         label: Text(deps.allReady ? 'Continue' : 'Skip for Now'),
-                      ),
-                    ],
+                      );
+
+                      if (c.maxWidth < 560) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (installBtn != null) ...[
+                              installBtn,
+                              const SizedBox(height: 10),
+                            ],
+                            Row(
+                              children: [
+                                Expanded(child: recheckBtn),
+                                const SizedBox(width: 10),
+                                Expanded(child: continueBtn),
+                              ],
+                            ),
+                          ],
+                        );
+                      }
+
+                      return Row(
+                        children: [
+                          recheckBtn,
+                          const Spacer(),
+                          if (installBtn != null) ...[
+                            installBtn,
+                            const SizedBox(width: 10),
+                          ],
+                          continueBtn,
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),

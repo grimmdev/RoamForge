@@ -604,6 +604,7 @@ class _ControlScreenState extends State<ControlScreen> {
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(existing == null ? 'New G-Code Script' : 'Edit Script'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

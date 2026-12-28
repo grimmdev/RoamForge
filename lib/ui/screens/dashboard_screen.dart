@@ -1269,6 +1269,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text('Edit ${slot.label}'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,

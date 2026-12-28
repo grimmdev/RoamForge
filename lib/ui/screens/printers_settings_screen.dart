@@ -248,6 +248,7 @@ class PrintersSettingsScreen extends StatelessWidget {
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(existing == null ? 'Add Printer' : 'Edit Printer'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
