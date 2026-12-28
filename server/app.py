@@ -1,27 +1,43 @@
-"""RoamForge Slice Server — headless OrcaSlicer API for Android & Desktop."""
+"""RoamForge Slice Server — headless OrcaSlicer API + optional MCP endpoint."""
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
 
-app = FastAPI(title="RoamForge Slice Server", version="1.0.0")
+app = FastAPI(title="RoamForge Slice Server", version="1.1.0")
 
 ORCA_BIN = os.environ.get("ORCA_SLICER_BIN", "orca-slicer")
 USE_XVFB = os.environ.get("USE_XVFB", "1") == "1"
 API_KEY = os.environ.get("ROAMFORGE_API_KEY", "").strip()
 SLICE_TIMEOUT_SEC = int(os.environ.get("SLICE_TIMEOUT_SEC", "180"))
+ENABLE_MCP = os.environ.get("ENABLE_MCP", "1") == "1"
+PRINTER_URL = os.environ.get("PRINTER_URL", "").strip().rstrip("/")
+_RAW_MCP_TOOLS = os.environ.get(
+    "MCP_TOOLS",
+    "server_health,slice_stl,get_printer_status,get_camera_snapshot",
+)
+MCP_ENABLED_TOOLS = {t.strip() for t in _RAW_MCP_TOOLS.split(",") if t.strip()}
 
 
-def _check_auth(x_api_key: str | None) -> None:
-    if API_KEY and x_api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
+def _check_auth(x_api_key: str | None, authorization: str | None = None) -> None:
+    if not API_KEY:
+        return
+    bearer = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip()
+    if x_api_key != API_KEY and bearer != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
 @app.get("/health")
@@ -32,6 +48,8 @@ def health() -> dict[str, object]:
         "slicer_bin": resolved,
         "xvfb": USE_XVFB,
         "auth_enabled": bool(API_KEY),
+        "mcp_enabled": ENABLE_MCP,
+        "mcp_tools": sorted(MCP_ENABLED_TOOLS),
     }
 
 
@@ -44,8 +62,9 @@ async def slice_model(
     scale: str = Form("1.0"),
     rotation_z_deg: str = Form("0.0"),
     x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> Response:
-    _check_auth(x_api_key)
+    _check_auth(x_api_key, authorization)
 
     filename = Path(file.filename or "model.stl").name
     if not filename.lower().endswith((".stl", ".3mf")):
@@ -88,7 +107,6 @@ async def slice_model(
             ]
         )
 
-        # Optional uniform scale / Z rotation flags if modified from default.
         try:
             scale_val = float(scale)
             if abs(scale_val - 1.0) > 1e-3:
@@ -131,3 +149,245 @@ async def slice_model(
         raise HTTPException(status_code=504, detail="Slicing timed out.") from exc
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
+
+
+_MCP_TOOL_DEFS: list[dict[str, Any]] = [
+    {
+        "name": "server_health",
+        "description": "Check slice server status and available OrcaSlicer binary.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_printer_status",
+        "description": "Query Moonraker printer status via PRINTER_URL.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_camera_snapshot",
+        "description": "Capture a JPEG snapshot from the configured Moonraker webcam.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "slice_stl",
+        "description": "Slice a base64-encoded STL/3MF model with OrcaSlicer and return G-code metadata and content.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["stl_base64", "filename"],
+            "properties": {
+                "stl_base64": {"type": "string"},
+                "filename": {"type": "string"},
+                "layer_height": {"type": "number"},
+                "infill_percent": {"type": "integer"},
+                "enable_supports": {"type": "boolean"},
+                "brim_type": {"type": "string"},
+                "include_gcode": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "send_gcode",
+        "description": "Send raw G-code or Klipper macros to Moonraker.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["script"],
+            "properties": {"script": {"type": "string"}},
+        },
+    },
+]
+
+
+def _moonraker_get(path: str) -> dict[str, Any]:
+    if not PRINTER_URL:
+        raise RuntimeError("PRINTER_URL is not configured on this server.")
+    with urllib.request.urlopen(f"{PRINTER_URL}{path}", timeout=6) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@app.post("/mcp")
+async def mcp_endpoint(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> Response:
+    if not ENABLE_MCP:
+        raise HTTPException(status_code=404, detail="MCP server is disabled (ENABLE_MCP=0).")
+    _check_auth(x_api_key, authorization)
+
+    msg = await request.json()
+    req_id = msg.get("id")
+    method = msg.get("method", "")
+    params = msg.get("params") or {}
+
+    if method == "notifications/initialized":
+        return Response(status_code=202)
+
+    if method == "initialize":
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "roamforge-slice-server-mcp", "version": "1.1.0"},
+                },
+            }
+        )
+
+    if method == "tools/list":
+        tools = [t for t in _MCP_TOOL_DEFS if t["name"] in MCP_ENABLED_TOOLS]
+        return JSONResponse({"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}})
+
+    if method == "tools/call":
+        name = params.get("name", "")
+        args = params.get("arguments") or {}
+        if name not in MCP_ENABLED_TOOLS:
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": f'Tool "{name}" is disabled.'},
+                }
+            )
+        try:
+            if name == "server_health":
+                content = [{"type": "text", "text": json.dumps(health())}]
+            elif name == "get_printer_status":
+                data = _moonraker_get(
+                    "/printer/objects/query?print_stats&extruder&heater_bed&virtual_sdcard&toolhead"
+                )
+                content = [{"type": "text", "text": json.dumps(data)}]
+            elif name == "get_camera_snapshot":
+                cams = _moonraker_get("/server/webcams/list").get("result", {}).get("webcams", [])
+                snap = next(
+                    (c.get("snapshot_url") for c in cams if c.get("enabled", True) and c.get("snapshot_url")),
+                    None,
+                )
+                if not snap:
+                    raise RuntimeError("No enabled webcam snapshot_url found.")
+                if not snap.startswith("http"):
+                    base = PRINTER_URL.rsplit(":", 1)[0]
+                    snap = f"{base}{snap}"
+                with urllib.request.urlopen(snap, timeout=6) as resp:
+                    jpeg = resp.read()
+                content = [
+                    {
+                        "type": "image",
+                        "data": base64.b64encode(jpeg).decode("ascii"),
+                        "mimeType": "image/jpeg",
+                    }
+                ]
+            elif name == "slice_stl":
+                stl_b64 = str(args.get("stl_base64", "")).strip()
+                filename = Path(str(args.get("filename", "model.stl"))).name
+                if not stl_b64:
+                    raise ValueError("stl_base64 is required")
+                lh = float(args.get("layer_height", 0.20))
+                infill = int(args.get("infill_percent", 15))
+                supports = "1" if args.get("enable_supports", False) else "0"
+                brim = str(args.get("brim_type", "no_brim"))
+                machine_cfg = {
+                    "type": "machine",
+                    "from": "system",
+                    "name": "RoamForge Machine",
+                    "printer_settings_id": "RoamForge Machine",
+                    "gcode_flavor": "klipper",
+                    "use_relative_e_distances": "1",
+                    "layer_change_gcode": ";LAYER_CHANGE\nG92 E0",
+                    "printable_area": ["0x0", "220x0", "220x220", "0x220"],
+                    "printable_height": "220",
+                    "nozzle_diameter": ["0.4"],
+                }
+                process_cfg = {
+                    "type": "process",
+                    "from": "system",
+                    "name": "RoamForge Process",
+                    "print_settings_id": "RoamForge Process",
+                    "compatible_printers": ["RoamForge Machine"],
+                    "layer_height": f"{lh:.2f}",
+                    "initial_layer_print_height": f"{lh:.2f}",
+                    "sparse_infill_density": f"{infill}%",
+                    "enable_support": supports,
+                    "brim_type": brim,
+                }
+                filament_cfg = {
+                    "type": "filament",
+                    "from": "system",
+                    "name": "RoamForge Filament",
+                    "filament_settings_id": ["RoamForge Filament"],
+                    "compatible_printers": ["RoamForge Machine"],
+                }
+                job_dir = Path(tempfile.mkdtemp(prefix="roamforge_mcp_"))
+                try:
+                    model_path = job_dir / filename
+                    model_path.write_bytes(base64.b64decode(stl_b64))
+                    (job_dir / "machine.json").write_text(json.dumps(machine_cfg), encoding="utf-8")
+                    (job_dir / "process.json").write_text(json.dumps(process_cfg), encoding="utf-8")
+                    (job_dir / "filament.json").write_text(json.dumps(filament_cfg), encoding="utf-8")
+                    out_dir = job_dir / "out"
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    cmd = ["xvfb-run", "-a"] if USE_XVFB and shutil.which("xvfb-run") else []
+                    cmd.extend([
+                        ORCA_BIN, "--arrange", "1", "--slice", "1",
+                        "--outputdir", str(out_dir),
+                        "--load-settings", f"{job_dir / 'machine.json'};{job_dir / 'process.json'}",
+                        "--load-filaments", str(job_dir / "filament.json"),
+                        "--allow-newer-file", str(model_path),
+                    ])
+                    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=SLICE_TIMEOUT_SEC, check=False)
+                    if proc.returncode != 0:
+                        raise RuntimeError((proc.stderr or proc.stdout or f"exit {proc.returncode}")[-1500:])
+                    gcode_files = list(out_dir.rglob("*.gcode"))
+                    if not gcode_files:
+                        raise RuntimeError("No .gcode output generated")
+                    gcode_bytes = gcode_files[0].read_bytes()
+                    payload: dict[str, Any] = {
+                        "gcode_filename": f"{Path(filename).stem}_sliced.gcode",
+                        "size_bytes": len(gcode_bytes),
+                    }
+                    if args.get("include_gcode", False):
+                        payload["gcode_base64"] = base64.b64encode(gcode_bytes).decode("ascii")
+                    content = [{"type": "text", "text": json.dumps(payload)}]
+                finally:
+                    shutil.rmtree(job_dir, ignore_errors=True)
+            elif name == "send_gcode":
+                script = str(args.get("script", "")).strip()
+                if not script:
+                    raise ValueError("script is required")
+                body = json.dumps({"script": script}).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{PRINTER_URL}/printer/gcode/script",
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    content = [{"type": "text", "text": resp.read().decode("utf-8")}]
+            else:
+                raise ValueError(f"Unknown tool: {name}")
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": content, "isError": False},
+                }
+            )
+        except Exception as exc:
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": f"Error: {exc}"}],
+                        "isError": True,
+                    },
+                }
+            )
+
+    return JSONResponse(
+        {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Unknown method: {method}"},
+        }
+    )

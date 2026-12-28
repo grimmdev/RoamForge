@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../drivers/flashforge_lan_driver.dart';
 import '../drivers/moonraker_driver.dart';
 import '../drivers/printer_driver.dart';
+import '../mcp/mcp_server.dart';
 import '../theme/roamforge_theme.dart';
 import 'models/gcode_script.dart';
 import 'models/printer_models.dart';
@@ -46,6 +49,10 @@ class AppState extends ChangeNotifier {
   static const _kSliceNozzleTempKey = 'rf_slice_nozzle_temp';
   static const _kSliceBedTempKey = 'rf_slice_bed_temp';
   static const _kSliceFanMaxKey = 'rf_slice_fan_max';
+  static const _kMcpEnabledKey = 'rf_mcp_enabled';
+  static const _kMcpPortKey = 'rf_mcp_port';
+  static const _kMcpApiKeyKey = 'rf_mcp_api_key';
+  static const _kMcpToolsKey = 'rf_mcp_tools';
 
   final HybridEncryptedStore _store;
 
@@ -62,6 +69,7 @@ class AppState extends ChangeNotifier {
   ConnectionStateStatus _lastConnection = ConnectionStateStatus.disconnected;
   final List<ConsoleEntry> _consoleLogs = [];
   List<RemoteGcodeFile> _files = [];
+  final Map<String, List<RemoteGcodeFile>> _filesCache = {};
   List<GcodeScript> _scripts = [];
   List<TempPreset> _tempPresets = [];
   bool _loadingFiles = false;
@@ -97,6 +105,14 @@ class AppState extends ChangeNotifier {
   int _sliceNozzleTemp = 210;
   int _sliceBedTemp = 60;
   int _sliceFanMaxSpeed = 100;
+
+  bool _mcpEnabled = false;
+  int _mcpPort = 8765;
+  String _mcpApiKey = '';
+  Set<String> _mcpEnabledTools =
+      kMcpTools.where((t) => t.defaultEnabled).map((t) => t.name).toSet();
+  late final RoamForgeMcpServer _mcpServer = RoamForgeMcpServer(this);
+  String? _mcpError;
 
   bool _initialized = false;
 
@@ -149,6 +165,15 @@ class AppState extends ChangeNotifier {
   int get sliceNozzleTemp => _sliceNozzleTemp;
   int get sliceBedTemp => _sliceBedTemp;
   int get sliceFanMaxSpeed => _sliceFanMaxSpeed;
+
+  bool get mcpEnabled => _mcpEnabled;
+  int get mcpPort => _mcpPort;
+  String get mcpApiKey => _mcpApiKey;
+  Set<String> get mcpEnabledTools => Set.unmodifiable(_mcpEnabledTools);
+  bool get mcpRunning => _mcpServer.isRunning;
+  String get mcpEndpointUrl => _mcpServer.endpointUrl;
+  String? get mcpError => _mcpError;
+  bool isMcpToolEnabled(String toolName) => _mcpEnabledTools.contains(toolName);
 
   Future<void> init() async {
     if (!_store.isInitialized) {
@@ -223,6 +248,27 @@ class AppState extends ChangeNotifier {
       }
     }
 
+    _mcpEnabled = await _store.readBool(_kMcpEnabledKey) ?? false;
+    _mcpPort = await _store.readInt(_kMcpPortKey) ?? 8765;
+    _mcpApiKey = await _store.readString(_kMcpApiKeyKey) ?? '';
+    final rawMcpTools = await _store.readString(_kMcpToolsKey);
+    if (rawMcpTools != null && rawMcpTools.isNotEmpty) {
+      try {
+        _mcpEnabledTools = (jsonDecode(rawMcpTools) as List<dynamic>)
+            .map((e) => e.toString())
+            .toSet();
+      } catch (_) {}
+    }
+
+    if (_mcpEnabled && (Platform.isWindows || Platform.isLinux)) {
+      try {
+        await _mcpServer.start(port: _mcpPort);
+        _mcpError = null;
+      } catch (e) {
+        _mcpError = e.toString();
+      }
+    }
+
     _initialized = true;
     _bindDriver(autoConnect: false);
     notifyListeners();
@@ -255,6 +301,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       if (justConnected) {
         unawaited(_runAutoExecuteScripts());
+        unawaited(refreshFiles());
       }
     });
     _consoleSub = _driver!.consoleStream.listen((entry) {
@@ -282,7 +329,7 @@ class AppState extends ChangeNotifier {
   Future<void> selectPrinter(String id, {bool autoConnect = false}) async {
     if (_activePrinterId == id) return;
     _activePrinterId = id;
-    _files = [];
+    _files = List.of(_filesCache[id] ?? const []);
     _filesError = null;
     _consoleLogs.clear();
     _bindDriver(autoConnect: autoConnect);
@@ -327,19 +374,48 @@ class AppState extends ChangeNotifier {
     await _driver?.disconnect();
   }
 
+  bool _fileListsEqual(List<RemoteGcodeFile> a, List<RemoteGcodeFile> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].name != b[i].name ||
+          a[i].sizeBytes != b[i].sizeBytes ||
+          a[i].modified != b[i].modified) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Fetches remote printer files with smart diffing so unchanged lists
+  /// avoid triggering full rebuilds. Cached per printer in memory.
   Future<void> refreshFiles() async {
     final d = _driver;
-    if (d == null) return;
+    final printerId = _activePrinterId;
+    if (d == null || printerId == null || _loadingFiles) return;
+
     _loadingFiles = true;
     _filesError = null;
     notifyListeners();
+
+    var changed = false;
     try {
-      _files = await d.listFiles();
+      final fetched = await d.listFiles();
+      if (!_fileListsEqual(_files, fetched)) {
+        _files = fetched;
+        _filesCache[printerId] = List.of(fetched);
+        changed = true;
+      }
     } catch (e) {
       _filesError = e.toString();
+      changed = true;
     } finally {
       _loadingFiles = false;
-      notifyListeners();
+      if (changed || _files.isEmpty || _filesError != null) {
+        notifyListeners();
+      } else {
+        // Still clear the loading indicator without replacing the file list.
+        notifyListeners();
+      }
     }
   }
 
@@ -601,8 +677,59 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> setMcpEnabled(bool enabled) async {
+    _mcpEnabled = enabled;
+    _mcpError = null;
+    if (enabled && (Platform.isWindows || Platform.isLinux)) {
+      try {
+        await _mcpServer.start(port: _mcpPort);
+      } catch (e) {
+        _mcpError = e.toString();
+        _mcpEnabled = false;
+      }
+    } else {
+      await _mcpServer.stop();
+    }
+    notifyListeners();
+    await _store.writeBool(_kMcpEnabledKey, _mcpEnabled);
+  }
+
+  Future<void> setMcpPort(int port) async {
+    _mcpPort = port.clamp(1024, 65535);
+    _mcpError = null;
+    if (_mcpEnabled && (Platform.isWindows || Platform.isLinux)) {
+      try {
+        await _mcpServer.start(port: _mcpPort);
+      } catch (e) {
+        _mcpError = e.toString();
+      }
+    }
+    notifyListeners();
+    await _store.writeInt(_kMcpPortKey, _mcpPort);
+  }
+
+  Future<void> setMcpApiKey(String key) async {
+    _mcpApiKey = key.trim();
+    notifyListeners();
+    await _store.writeString(_kMcpApiKeyKey, _mcpApiKey);
+  }
+
+  Future<void> toggleMcpTool(String toolName, bool enabled) async {
+    if (enabled) {
+      _mcpEnabledTools.add(toolName);
+    } else {
+      _mcpEnabledTools.remove(toolName);
+    }
+    notifyListeners();
+    await _store.writeString(
+      _kMcpToolsKey,
+      jsonEncode(_mcpEnabledTools.toList()..sort()),
+    );
+  }
+
   @override
   void dispose() {
+    unawaited(_mcpServer.stop());
     _telemetrySub?.cancel();
     _consoleSub?.cancel();
     _driver?.dispose();

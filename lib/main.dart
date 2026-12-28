@@ -8,6 +8,7 @@ import 'core/security/hybrid_encrypted_store.dart';
 import 'theme/roamforge_theme.dart';
 import 'ui/home_shell.dart';
 import 'ui/screens/bootstrap_screen.dart';
+import 'ui/screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,11 +75,13 @@ class _RoamForgeAppState extends State<RoamForgeApp> {
             isDark: true,
             pureBlack: state.pureBlack,
           ),
-          home: showBootstrap
-              ? BootstrapScreen(
-                  onContinue: () => setState(() => _dismissedBootstrap = true),
-                )
-              : const HomeShell(),
+          home: AnimatedSplashGate(
+            child: showBootstrap
+                ? BootstrapScreen(
+                    onContinue: () => setState(() => _dismissedBootstrap = true),
+                  )
+                : const HomeShell(),
+          ),
         );
       },
     );

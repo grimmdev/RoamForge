@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../slicer/gcode_parser.dart';
@@ -63,43 +62,33 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Listener(
-              onPointerSignal: (event) {
-                if (event is PointerScrollEvent) {
-                  setState(() {
-                    _zoom = (_zoom * (event.scrollDelta.dy > 0 ? 0.9 : 1.1))
-                        .clamp(0.4, 4.0);
-                  });
-                }
+            GestureDetector(
+              onPanUpdate: (d) {
+                setState(() {
+                  _yaw += d.delta.dx * 0.01;
+                  _pitch = (_pitch + d.delta.dy * 0.008).clamp(0.12, 1.45);
+                });
               },
-              child: GestureDetector(
-                onPanUpdate: (d) {
-                  setState(() {
-                    _yaw += d.delta.dx * 0.01;
-                    _pitch = (_pitch + d.delta.dy * 0.008).clamp(0.12, 1.45);
-                  });
-                },
-                child: CustomPaint(
-                  painter: _BuildPlatePainter(
-                    plateWidth: widget.plateWidth,
-                    plateDepth: widget.plateDepth,
-                    yaw: _yaw,
-                    pitch: _pitch,
-                    zoom: _zoom,
-                    mesh: hasToolpath ? null : widget.mesh,
-                    meshScale: widget.meshScale,
-                    meshRotationZDeg: widget.meshRotationZDeg,
-                    toolpath: widget.toolpath,
-                    maxVisibleLayer: widget.maxVisibleLayer,
-                    showTravelMoves: widget.showTravelMoves,
-                    wireframe: widget.wireframe,
-                    primaryColor: scheme.primary,
-                    surfaceColor: scheme.surfaceContainerLowest,
-                    gridColor: scheme.outlineVariant.withValues(alpha: 0.45),
-                    plateEdgeColor: scheme.outline,
-                    travelColor: scheme.tertiary.withValues(alpha: 0.45),
-                    mutedExtrusionColor: scheme.primary.withValues(alpha: 0.35),
-                  ),
+              child: CustomPaint(
+                painter: _BuildPlatePainter(
+                  plateWidth: widget.plateWidth,
+                  plateDepth: widget.plateDepth,
+                  yaw: _yaw,
+                  pitch: _pitch,
+                  zoom: _zoom,
+                  mesh: hasToolpath ? null : widget.mesh,
+                  meshScale: widget.meshScale,
+                  meshRotationZDeg: widget.meshRotationZDeg,
+                  toolpath: widget.toolpath,
+                  maxVisibleLayer: widget.maxVisibleLayer,
+                  showTravelMoves: widget.showTravelMoves,
+                  wireframe: widget.wireframe,
+                  primaryColor: scheme.primary,
+                  surfaceColor: scheme.surfaceContainerLowest,
+                  gridColor: scheme.outlineVariant.withValues(alpha: 0.45),
+                  plateEdgeColor: scheme.outline,
+                  travelColor: scheme.tertiary.withValues(alpha: 0.45),
+                  mutedExtrusionColor: scheme.primary.withValues(alpha: 0.35),
                 ),
               ),
             ),

@@ -1,10 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_state.dart';
 import '../../core/app_updater.dart';
 import '../../core/dependency_manager.dart';
 import '../../core/models/printer_models.dart';
+import '../../mcp/mcp_server.dart';
 import '../../theme/roamforge_theme.dart';
 import 'bootstrap_screen.dart';
 
@@ -168,9 +172,9 @@ class PrintersSettingsScreen extends StatelessWidget {
               }),
               const SizedBox(height: 18),
 
-              // Metrolist-style Appearance Settings
+              // Appearance Settings
               Text(
-                'Appearance (Material 3 Expressive)',
+                'Appearance',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -326,6 +330,98 @@ class PrintersSettingsScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 18),
+
+              // Desktop MCP Server (AI Connector)
+              if (Platform.isWindows || Platform.isLinux) ...[
+                Text(
+                  'MCP Server',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 10),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Enable MCP Server'),
+                          subtitle: Text(
+                            state.mcpRunning
+                                ? 'Running at ${state.mcpEndpointUrl}'
+                                : 'Off',
+                          ),
+                          value: state.mcpEnabled,
+                          onChanged: state.setMcpEnabled,
+                        ),
+                        if (state.mcpError != null) ...[
+                          Text(
+                            state.mcpError!,
+                            style: TextStyle(color: scheme.error, fontSize: 12),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (state.mcpRunning) ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: SelectableText(
+                                  state.mcpEndpointUrl,
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Copy MCP endpoint URL',
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: state.mcpEndpointUrl),
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Copied MCP URL to clipboard'),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy_rounded, size: 18),
+                              ),
+                            ],
+                          ),
+                        ],
+                        const Divider(height: 20),
+                        Text(
+                          'Allowed AI Tools',
+                          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        ...kMcpTools.map(
+                          (tool) => SwitchListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(tool.label),
+                            subtitle: Text(
+                              tool.description,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                            ),
+                            value: state.isMcpToolEnabled(tool.name),
+                            onChanged: (v) => state.toggleMcpTool(tool.name, v),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+              ],
 
               // About Section
               Text(
@@ -496,8 +592,8 @@ class PrintersSettingsScreen extends StatelessWidget {
                   TextField(
                     controller: serialCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Serial Number (SN...)',
-                      helperText: 'Found on printer under Settings → Network → LAN Only Mode',
+                      labelText: 'Serial Number',
+                      helperText: 'Found on printer under Settings > Network > LAN Only Mode',
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -510,7 +606,7 @@ class PrintersSettingsScreen extends StatelessWidget {
                 TextField(
                   controller: cameraCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Camera Stream URL (optional)',
+                    labelText: 'Camera Stream URL',
                     hintText: 'Leave blank to auto-detect from printer',
                   ),
                 ),

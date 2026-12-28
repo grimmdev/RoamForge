@@ -82,12 +82,29 @@ class _HomeShellState extends State<HomeShell> {
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;
 
-    final body = switch (_index) {
-      0 => DashboardScreen(onNavigate: _navigate),
-      1 => const ControlScreen(),
-      2 => const FilesSliceScreen(),
-      _ => const PrintersSettingsScreen(),
+    final activeScreen = switch (_index) {
+      0 => KeyedSubtree(key: const ValueKey(0), child: DashboardScreen(onNavigate: _navigate)),
+      1 => const KeyedSubtree(key: ValueKey(1), child: ControlScreen()),
+      2 => const KeyedSubtree(key: ValueKey(2), child: FilesSliceScreen()),
+      _ => const KeyedSubtree(key: ValueKey(3), child: PrintersSettingsScreen()),
     };
+
+    final body = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.025),
+            end: Offset.zero,
+          ).animate(animation),
+          child: child,
+        ),
+      ),
+      child: activeScreen,
+    );
 
     if (useRail) {
       return Scaffold(

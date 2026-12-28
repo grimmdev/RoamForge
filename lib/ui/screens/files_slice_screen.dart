@@ -282,10 +282,15 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
           title: const Text('Slice Workspace'),
           actions: [
             if (_tab == _SliceTab.files)
-              IconButton(
-                tooltip: 'Refresh printer files',
-                onPressed: connected ? () => state.refreshFiles() : null,
-                icon: const Icon(Icons.refresh_rounded),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: IconButton(
+                  tooltip: 'Refresh printer files',
+                  onPressed: (connected && !state.loadingFiles)
+                      ? () => state.refreshFiles()
+                      : null,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
               ),
           ],
         ),
@@ -1003,6 +1008,13 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                 ),
               ] else ...[
                 // Remote Printer Files Tab
+                if (state.loadingFiles && state.files.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: const LinearProgressIndicator(minHeight: 3),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 if (!connected)
                   Card(
                     child: Padding(
@@ -1016,6 +1028,14 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                               ),
                         ),
                       ),
+                    ),
+                  )
+                else if (state.loadingFiles && state.files.isEmpty)
+                  ...List.generate(
+                    4,
+                    (_) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _FileLoadingPlaceholder(scheme: scheme),
                     ),
                   )
                 else if (state.filesError != null)
@@ -1050,6 +1070,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                     (file) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Card(
+                        key: ValueKey('${file.name}:${file.sizeBytes}'),
                         child: ListTile(
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(24),
@@ -1100,6 +1121,68 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _FileLoadingPlaceholder extends StatelessWidget {
+  final ColorScheme scheme;
+
+  const _FileLoadingPlaceholder({required this.scheme});
+
+  @override
+  Widget build(BuildContext context) {
+    final shimmer = scheme.surfaceContainerHighest;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: shimmer,
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    height: 13,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: shimmer,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    height: 10,
+                    width: 90,
+                    decoration: BoxDecoration(
+                      color: shimmer.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: shimmer.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
