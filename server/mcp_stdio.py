@@ -18,7 +18,7 @@ PRINTER_URL = os.environ.get("PRINTER_URL", "").strip().rstrip("/")
 SLICE_TIMEOUT_SEC = int(os.environ.get("SLICE_TIMEOUT_SEC", "180"))
 _RAW_TOOLS = os.environ.get(
     "MCP_TOOLS",
-    "server_health,slice_stl,get_printer_status,get_camera_snapshot",
+    "server_health,slice_stl,get_printer_status,get_camera_snapshot,manage_filament_slots",
 )
 ENABLED_TOOLS = {t.strip() for t in _RAW_TOOLS.split(",") if t.strip()}
 
@@ -37,6 +37,20 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_camera_snapshot",
         "description": "Capture a JPEG snapshot from the Moonraker webcam configured via PRINTER_URL.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "manage_filament_slots",
+        "description": "List Z-Mod multi-material/IFS slots, switch active lane, or update slot material and hex color.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "select", "update"]},
+                "slot_index": {"type": "integer", "description": "0-based slot index"},
+                "material": {"type": "string"},
+                "color_hex": {"type": "string"},
+            },
+        },
     },
     {
         "name": "slice_stl",
@@ -114,6 +128,35 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> tuple[list[dict[str, A
                 "mimeType": "image/jpeg",
             }
         ], False
+
+    if name == "manage_filament_slots":
+        action = str(args.get("action", "list"))
+        if action == "list":
+            data = _moonraker_get("/printer/objects/query?zmod_color")
+            return [{"type": "text", "text": json.dumps(data)}], False
+        if not PRINTER_URL:
+            raise RuntimeError("PRINTER_URL environment variable is not set.")
+        slot_idx = int(args["slot_index"])
+        if action == "select":
+            script = f"SET_EXTRUDER_SLOT SLOT={slot_idx + 1}"
+            msg = f"Switched to slot {slot_idx + 1}."
+        elif action == "update":
+            mat = str(args.get("material", "PLA")).strip() or "PLA"
+            rgb = str(args.get("color_hex", "FFFFFF")).replace("#", "").strip().upper()
+            script = f"CHANGE_ZCOLOR SLOT={slot_idx + 1} HEX={rgb} TYPE={mat} SILENT=1"
+            msg = f"Updated slot {slot_idx + 1} ({mat} #{rgb})."
+        else:
+            raise ValueError(f"Invalid manage_filament_slots action: {action}")
+        body = json.dumps({"script": script}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{PRINTER_URL}/printer/gcode/script",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+        return [{"type": "text", "text": msg}], False
 
     if name == "slice_stl":
         return [

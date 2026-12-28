@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../drivers/flashforge_lan_driver.dart';
 import '../drivers/moonraker_driver.dart';
@@ -67,6 +68,7 @@ class AppState extends ChangeNotifier {
   static const _kSmtpUserKey = 'rf_smtp_user';
   static const _kSmtpPassKey = 'rf_smtp_pass';
   static const _kEmailToKey = 'rf_email_to';
+  static const _kAutoDeductFilamentKey = 'rf_auto_deduct_filament';
 
   final HybridEncryptedStore _store;
 
@@ -99,6 +101,9 @@ class AppState extends ChangeNotifier {
   String _smtpUser = '';
   String _smtpPass = '';
   String _emailTo = '';
+  bool _autoDeductFilament = false;
+  final Map<String, ConnectionStateStatus> _printerConnections = {};
+  Timer? _bgStatusTimer;
   bool _loadingFiles = false;
   String? _filesError;
 
@@ -170,6 +175,12 @@ class AppState extends ChangeNotifier {
   String get smtpUser => _smtpUser;
   String get smtpPass => _smtpPass;
   String get emailTo => _emailTo;
+  bool get autoDeductFilament => _autoDeductFilament;
+
+  ConnectionStateStatus connectionStateFor(String printerId) {
+    if (printerId == _activePrinterId) return _telemetry.connection;
+    return _printerConnections[printerId] ?? ConnectionStateStatus.disconnected;
+  }
   FilamentSpool? spoolForSlot(int slotIndex) {
     for (final s in _spools) {
       if (s.assignedSlotIndex == slotIndex) return s;
@@ -302,7 +313,10 @@ class AppState extends ChangeNotifier {
     _smtpUser = await _store.readString(_kSmtpUserKey) ?? '';
     _smtpPass = await _store.readString(_kSmtpPassKey) ?? '';
     _emailTo = await _store.readString(_kEmailToKey) ?? '';
+    _autoDeductFilament =
+        await _store.readBool(_kAutoDeductFilamentKey) ?? false;
     unawaited(NotificationService.instance.init());
+    _startBackgroundPrinterPolling();
     _mcpPort = await _store.readInt(_kMcpPortKey) ?? 8765;
     _mcpApiKey = await _store.readString(_kMcpApiKeyKey) ?? '';
     final rawMcpTools = await _store.readString(_kMcpToolsKey);
@@ -415,6 +429,28 @@ class AppState extends ChangeNotifier {
         };
         final jobName = t.filename.isNotEmpty ? t.filename : 'Untitled print';
         final pName = activePrinter?.name ?? 'Printer';
+        final matchedFile =
+            _files.where((f) => f.name == t.filename).firstOrNull;
+        final usedGrams = matchedFile?.filamentGrams;
+        final activeSlot = t.slots.where((s) => s.active).firstOrNull;
+        final linkedSpool =
+            activeSlot != null ? spoolForSlot(activeSlot.index) : null;
+        final estCost = (usedGrams != null &&
+                linkedSpool != null &&
+                linkedSpool.costPerKg > 0)
+            ? (usedGrams / 1000.0) * linkedSpool.costPerKg
+            : null;
+        if (_autoDeductFilament &&
+            t.jobState == PrintJobState.complete &&
+            usedGrams != null &&
+            usedGrams > 0 &&
+            linkedSpool != null) {
+          final updatedRemaining =
+              (linkedSpool.remainingGrams - usedGrams).clamp(0.0, 50000.0);
+          unawaited(upsertSpool(
+            linkedSpool.copyWith(remainingGrams: updatedRemaining),
+          ));
+        }
         unawaited(_addPrintHistory(PrintHistoryEntry(
           id: 'h-${DateTime.now().millisecondsSinceEpoch}',
           filename: jobName,
@@ -422,6 +458,8 @@ class AppState extends ChangeNotifier {
           outcome: outcome,
           durationSeconds: t.printDurationSeconds,
           finishedAt: DateTime.now(),
+          filamentGrams: usedGrams,
+          estimatedCost: estCost,
         )));
         if (_notificationsEnabled) {
           final title = switch (t.jobState) {
@@ -996,6 +1034,61 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  void _startBackgroundPrinterPolling() {
+    _bgStatusTimer?.cancel();
+    if (_printers.length <= 1) return;
+    _bgStatusTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_pollInactivePrinters()),
+    );
+    unawaited(_pollInactivePrinters());
+  }
+
+  Future<void> _pollInactivePrinters() async {
+    var changed = false;
+    for (final p in _printers) {
+      if (p.id == _activePrinterId) continue;
+      ConnectionStateStatus next = ConnectionStateStatus.disconnected;
+      try {
+        if (p.protocol == PrinterProtocol.moonraker) {
+          final uri = Uri.parse('http://${p.host}:${p.port}/printer/info');
+          final res = await http.get(uri).timeout(const Duration(seconds: 3));
+          if (res.statusCode == 200) {
+            next = ConnectionStateStatus.connected;
+          }
+        } else {
+          final uri = Uri.parse('http://${p.host}:${p.port}/detail');
+          final res = await http
+              .post(
+                uri,
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'serialNumber': p.serialNumber,
+                  'checkCode': p.checkCode,
+                }),
+              )
+              .timeout(const Duration(seconds: 3));
+          if (res.statusCode == 200) {
+            next = ConnectionStateStatus.connected;
+          }
+        }
+      } catch (_) {
+        next = ConnectionStateStatus.disconnected;
+      }
+      if (_printerConnections[p.id] != next) {
+        _printerConnections[p.id] = next;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  Future<void> setAutoDeductFilament(bool enabled) async {
+    _autoDeductFilament = enabled;
+    notifyListeners();
+    await _store.writeBool(_kAutoDeductFilamentKey, enabled);
+  }
+
   Future<void> saveAlertSettings({
     required String webhookUrl,
     required bool emailEnabled,
@@ -1058,6 +1151,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _bgStatusTimer?.cancel();
     for (final timer in _writeTimers.values) {
       timer.cancel();
     }

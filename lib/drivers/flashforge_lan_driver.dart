@@ -192,10 +192,15 @@ class FlashforgeLanDriver implements PrinterDriver {
         ..sort((a, b) => a.index.compareTo(b.index));
     }
 
+    final rawProgress = (d['printProgress'] as num?)?.toDouble();
+    final normalizedProgress = rawProgress == null
+        ? _telemetry.progress
+        : (rawProgress > 1.0 ? rawProgress / 100.0 : rawProgress).clamp(0.0, 1.0);
+
     _emitTelemetry(_telemetry.copyWith(
       jobState: jobState,
       filename: d['printFileName'] as String? ?? _telemetry.filename,
-      progress: (d['printProgress'] as num?)?.toDouble() ?? _telemetry.progress,
+      progress: normalizedProgress,
       currentLayer: (d['printLayer'] as num?)?.toInt() ?? _telemetry.currentLayer,
       totalLayers: (d['targetPrintLayer'] as num?)?.toInt() ?? _telemetry.totalLayers,
       nozzleTemp: (d['rightTemp'] as num?)?.toDouble() ?? _telemetry.nozzleTemp,

@@ -26,7 +26,7 @@ ENABLE_MCP = os.environ.get("ENABLE_MCP", "1") == "1"
 PRINTER_URL = os.environ.get("PRINTER_URL", "").strip().rstrip("/")
 _RAW_MCP_TOOLS = os.environ.get(
     "MCP_TOOLS",
-    "server_health,slice_stl,get_printer_status,get_camera_snapshot",
+    "server_health,slice_stl,get_printer_status,get_camera_snapshot,manage_filament_slots",
 )
 MCP_ENABLED_TOOLS = {t.strip() for t in _RAW_MCP_TOOLS.split(",") if t.strip()}
 
@@ -182,6 +182,20 @@ _MCP_TOOL_DEFS: list[dict[str, Any]] = [
                 "enable_supports": {"type": "boolean"},
                 "brim_type": {"type": "string"},
                 "include_gcode": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "manage_filament_slots",
+        "description": "List Z-Mod multi-material/IFS slots, switch active lane, or update slot material and hex color.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "select", "update"]},
+                "slot_index": {"type": "integer", "description": "0-based slot index"},
+                "material": {"type": "string"},
+                "color_hex": {"type": "string"},
             },
         },
     },
@@ -351,6 +365,41 @@ async def mcp_endpoint(
                     content = [{"type": "text", "text": json.dumps(payload)}]
                 finally:
                     shutil.rmtree(job_dir, ignore_errors=True)
+            elif name == "manage_filament_slots":
+                action = str(args.get("action", "list"))
+                if action == "list":
+                    data = _moonraker_get("/printer/objects/query?zmod_color")
+                    content = [{"type": "text", "text": json.dumps(data)}]
+                elif action == "select":
+                    slot_idx = int(args["slot_index"])
+                    script = f"SET_EXTRUDER_SLOT SLOT={slot_idx + 1}"
+                    body = json.dumps({"script": script}).encode("utf-8")
+                    req = urllib.request.Request(
+                        f"{PRINTER_URL}/printer/gcode/script",
+                        data=body,
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=10):
+                        pass
+                    content = [{"type": "text", "text": f"Switched to slot {slot_idx + 1}."}]
+                elif action == "update":
+                    slot_idx = int(args["slot_index"])
+                    mat = str(args.get("material", "PLA")).strip() or "PLA"
+                    rgb = str(args.get("color_hex", "FFFFFF")).replace("#", "").strip().upper()
+                    script = f"CHANGE_ZCOLOR SLOT={slot_idx + 1} HEX={rgb} TYPE={mat} SILENT=1"
+                    body = json.dumps({"script": script}).encode("utf-8")
+                    req = urllib.request.Request(
+                        f"{PRINTER_URL}/printer/gcode/script",
+                        data=body,
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=10):
+                        pass
+                    content = [{"type": "text", "text": f"Updated slot {slot_idx + 1} ({mat} #{rgb})."}]
+                else:
+                    raise ValueError(f"Invalid manage_filament_slots action: {action}")
             elif name == "send_gcode":
                 script = str(args.get("script", "")).strip()
                 if not script:

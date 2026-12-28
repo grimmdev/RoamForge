@@ -23,6 +23,8 @@ class PrintHistoryEntry {
   final String outcome; // complete, cancelled, error
   final int durationSeconds;
   final DateTime finishedAt;
+  final double? filamentGrams;
+  final double? estimatedCost;
 
   const PrintHistoryEntry({
     required this.id,
@@ -31,6 +33,8 @@ class PrintHistoryEntry {
     required this.outcome,
     required this.durationSeconds,
     required this.finishedAt,
+    this.filamentGrams,
+    this.estimatedCost,
   });
 
   Map<String, dynamic> toJson() => {
@@ -40,6 +44,8 @@ class PrintHistoryEntry {
         'outcome': outcome,
         'durationSeconds': durationSeconds,
         'finishedAt': finishedAt.toIso8601String(),
+        if (filamentGrams != null) 'filamentGrams': filamentGrams,
+        if (estimatedCost != null) 'estimatedCost': estimatedCost,
       };
 
   factory PrintHistoryEntry.fromJson(Map<String, dynamic> json) =>
@@ -51,5 +57,7 @@ class PrintHistoryEntry {
         durationSeconds: (json['durationSeconds'] as num?)?.toInt() ?? 0,
         finishedAt: DateTime.tryParse(json['finishedAt'] as String? ?? '') ??
             DateTime.now(),
+        filamentGrams: (json['filamentGrams'] as num?)?.toDouble(),
+        estimatedCost: (json['estimatedCost'] as num?)?.toDouble(),
       );
 }

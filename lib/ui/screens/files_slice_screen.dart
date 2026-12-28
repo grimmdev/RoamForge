@@ -372,7 +372,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                                   avatar: const Icon(Icons.schedule_rounded, size: 14),
                                   label: Text(_toolpath!.estimatedPrintTime!),
                                 ),
-                              if (state.spools.isNotEmpty)
+                              if (state.spools.isNotEmpty) ...[
                                 Builder(
                                   builder: (ctx) {
                                     final activeSlot = state.telemetry.slots
@@ -403,6 +403,34 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                                     );
                                   },
                                 ),
+                                Builder(
+                                  builder: (ctx) {
+                                    final activeSlot = state.telemetry.slots
+                                        .where((s) => s.active)
+                                        .firstOrNull;
+                                    final spool = (activeSlot != null
+                                            ? state.spoolForSlot(activeSlot.index)
+                                            : null) ??
+                                        state.spools.first;
+                                    if (spool.costPerKg <= 0 ||
+                                        _toolpath!.displayGrams <= 0) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    final cost = (_toolpath!.displayGrams / 1000.0) *
+                                        spool.costPerKg;
+                                    return Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: const Icon(
+                                        Icons.attach_money_rounded,
+                                        size: 14,
+                                      ),
+                                      label: Text(
+                                        '\$${cost.toStringAsFixed(2)} est.',
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
                             ],
                           ),
                           Slider(

@@ -36,6 +36,9 @@ class MoonrakerDriver implements PrinterDriver {
   StreamSubscription? _wsSub;
   int _nextId = 1;
   bool _disposed = false;
+  bool _manualDisconnect = false;
+  int _reconnectAttempt = 0;
+  Timer? _reconnectTimer;
   final Map<int, String> _slotLaneNames = {};
   final List<String> _afcObjects = [];
   bool _hasZmodColor = false;
@@ -106,6 +109,9 @@ class MoonrakerDriver implements PrinterDriver {
 
       _channel = WebSocketChannel.connect(_wsUri);
       await _channel!.ready.timeout(const Duration(seconds: 5));
+      _manualDisconnect = false;
+      _reconnectAttempt = 0;
+      _reconnectTimer?.cancel();
 
       _wsSub = _channel!.stream.listen(
         _handleMessage,
@@ -115,6 +121,7 @@ class MoonrakerDriver implements PrinterDriver {
             connection: ConnectionStateStatus.error,
             statusMessage: err.toString(),
           ));
+          _scheduleReconnect();
         },
         onDone: () {
           if (_telemetry.connection != ConnectionStateStatus.disconnected) {
@@ -123,6 +130,7 @@ class MoonrakerDriver implements PrinterDriver {
               firmwareLabel: 'Disconnected',
             ));
           }
+          _scheduleReconnect();
         },
       );
 
@@ -154,7 +162,23 @@ class MoonrakerDriver implements PrinterDriver {
         firmwareLabel: 'Offline',
         statusMessage: 'Could not reach ${config.host}:${config.port}',
       ));
+      _scheduleReconnect();
     }
+  }
+
+  void _scheduleReconnect() {
+    if (_disposed || _manualDisconnect) return;
+    if (_reconnectTimer?.isActive == true) return;
+    const delays = [2, 5, 10, 20];
+    final sec = delays[_reconnectAttempt.clamp(0, delays.length - 1)];
+    _reconnectAttempt++;
+    _log('Reconnecting in ${sec}s…');
+    _reconnectTimer = Timer(Duration(seconds: sec), () {
+      _reconnectTimer = null;
+      if (!_disposed && !_manualDisconnect) {
+        unawaited(connect());
+      }
+    });
   }
 
   /// Queries Moonraker's webcam registry (`/server/webcams/list`) to
@@ -612,6 +636,9 @@ class MoonrakerDriver implements PrinterDriver {
 
   @override
   Future<void> disconnect() async {
+    _manualDisconnect = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     await _wsSub?.cancel();
     _wsSub = null;
     await _channel?.sink.close();
@@ -699,6 +726,9 @@ class MoonrakerDriver implements PrinterDriver {
       };
       final endSec = (job['end_time'] as num?)?.toDouble() ??
           (DateTime.now().millisecondsSinceEpoch / 1000.0);
+      final filMm = (job['filament_used'] as num?)?.toDouble();
+      // 1.75mm PLA/PETG approx: pi * (0.875)^2 * 1.24 / 1000 ~= 0.002982 g/mm.
+      final filGrams = (filMm != null && filMm > 0) ? filMm * 0.002982 : null;
       return PrintHistoryEntry(
         id: 'mr-${job['job_id'] ?? job['filename'] ?? endSec}',
         filename: job['filename'] as String? ?? 'Unknown job',
@@ -706,6 +736,7 @@ class MoonrakerDriver implements PrinterDriver {
         outcome: outcome,
         durationSeconds: (job['print_duration'] as num?)?.round() ?? 0,
         finishedAt: DateTime.fromMillisecondsSinceEpoch((endSec * 1000).round()),
+        filamentGrams: filGrams,
       );
     }).toList();
   }
@@ -908,6 +939,8 @@ class MoonrakerDriver implements PrinterDriver {
   @override
   void dispose() {
     _disposed = true;
+    _manualDisconnect = true;
+    _reconnectTimer?.cancel();
     _wsSub?.cancel();
     _channel?.sink.close();
     _telemetryController.close();

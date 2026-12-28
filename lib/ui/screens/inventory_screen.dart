@@ -127,18 +127,37 @@ class InventoryScreen extends StatelessWidget {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (!showAppBar) ...[
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: FilledButton.tonalIcon(
-                                    onPressed: () =>
-                                        _showSpoolEditor(context, state),
-                                    icon: const Icon(Icons.add_rounded, size: 18),
-                                    label: const Text('Add Spool'),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Card(
+                                      margin: EdgeInsets.zero,
+                                      child: SwitchListTile(
+                                        dense: true,
+                                        title: const Text(
+                                          'Auto-deduct filament on complete',
+                                          style: TextStyle(fontWeight: FontWeight.w600),
+                                        ),
+                                        subtitle: const Text(
+                                          'Subtracts reported print grams from the active linked spool',
+                                        ),
+                                        value: state.autoDeductFilament,
+                                        onChanged: state.setAutoDeductFilament,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 12),
-                              ],
+                                  if (!showAppBar) ...[
+                                    const SizedBox(width: 12),
+                                    FilledButton.tonalIcon(
+                                      onPressed: () =>
+                                          _showSpoolEditor(context, state),
+                                      icon: const Icon(Icons.add_rounded, size: 18),
+                                      label: const Text('Add Spool'),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 12),
                               Wrap(
                                 spacing: gap,
                                 runSpacing: gap,

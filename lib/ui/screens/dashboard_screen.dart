@@ -650,9 +650,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: _PrinterHeaderIconButton(
                     printer: p,
                     isActive: printer?.id == p.id,
-                    connection: printer?.id == p.id
-                        ? t.connection
-                        : ConnectionStateStatus.disconnected,
+                    connection: state.connectionStateFor(p.id),
                     onTap: () => state.selectPrinter(p.id),
                   ),
                 ),
@@ -662,17 +660,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 icon: const Icon(Icons.add_circle_outline_rounded),
               ),
             ],
-            IconButton(
-              tooltip: 'Settings',
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const SettingsScreen(),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.settings_outlined),
-            ),
+            if (MediaQuery.sizeOf(context).width < 720)
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SettingsScreen(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.settings_outlined),
+              ),
             const SizedBox(width: 4),
           ],
         ),
@@ -970,49 +969,93 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _showHistoryDialog(BuildContext context, AppState state) async {
+    final totalGrams = state.printHistory.fold<double>(
+      0,
+      (sum, e) => sum + (e.filamentGrams ?? 0),
+    );
+    final totalCost = state.printHistory.fold<double>(
+      0,
+      (sum, e) => sum + (e.estimatedCost ?? 0),
+    );
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Print History'),
         content: SizedBox(
-          width: 420,
+          width: 440,
           child: state.printHistory.isEmpty
               ? const Text('No observed prints yet.')
-              : ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 380),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: state.printHistory.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (itemCtx, i) {
-                      final entry = state.printHistory[i];
-                      final scheme = Theme.of(itemCtx).colorScheme;
-                      return ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          entry.outcome == 'complete'
-                              ? Icons.check_circle_outline_rounded
-                              : entry.outcome == 'cancelled'
-                                  ? Icons.cancel_outlined
-                                  : Icons.error_outline_rounded,
-                          color: entry.outcome == 'complete'
-                              ? scheme.primary
-                              : entry.outcome == 'cancelled'
-                                  ? scheme.tertiary
-                                  : scheme.error,
-                        ),
-                        title: Text(
-                          entry.filename,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${entry.printerName} • ${_formatDuration(entry.durationSeconds)}',
-                        ),
-                      );
-                    },
-                  ),
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (totalGrams > 0 || totalCost > 0) ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          if (totalGrams > 0)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(Icons.scale_rounded, size: 15),
+                              label: Text('${totalGrams.toStringAsFixed(1)} g used'),
+                            ),
+                          if (totalCost > 0)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(Icons.attach_money_rounded, size: 15),
+                              label: Text('\$${totalCost.toStringAsFixed(2)} est.'),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 360),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: state.printHistory.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (itemCtx, i) {
+                          final entry = state.printHistory[i];
+                          final scheme = Theme.of(itemCtx).colorScheme;
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              entry.outcome == 'complete'
+                                  ? Icons.check_circle_outline_rounded
+                                  : entry.outcome == 'cancelled'
+                                      ? Icons.cancel_outlined
+                                      : Icons.error_outline_rounded,
+                              color: entry.outcome == 'complete'
+                                  ? scheme.primary
+                                  : entry.outcome == 'cancelled'
+                                      ? scheme.tertiary
+                                      : scheme.error,
+                            ),
+                            title: Text(
+                              entry.filename,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              [
+                                entry.printerName,
+                                _formatDuration(entry.durationSeconds),
+                                if (entry.filamentGrams != null &&
+                                    entry.filamentGrams! > 0)
+                                  '${entry.filamentGrams!.toStringAsFixed(1)} g',
+                                if (entry.estimatedCost != null &&
+                                    entry.estimatedCost! > 0)
+                                  '\$${entry.estimatedCost!.toStringAsFixed(2)}',
+                              ].join(' • '),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
         ),
         actions: [

@@ -33,7 +33,8 @@ class MjpegCameraView extends StatefulWidget {
   State<MjpegCameraView> createState() => _MjpegCameraViewState();
 }
 
-class _MjpegCameraViewState extends State<MjpegCameraView> {
+class _MjpegCameraViewState extends State<MjpegCameraView>
+    with WidgetsBindingObserver {
   static const int _tapThresholdPx = 8;
 
   http.Client? _client;
@@ -41,6 +42,8 @@ class _MjpegCameraViewState extends State<MjpegCameraView> {
   Uint8List? _frame;
   String? _error;
   bool _connecting = true;
+  bool _pausedForFullscreen = false;
+  bool _pausedForLifecycle = false;
 
   // Touch forwarding queue (matches Z-Mod /screen/ JS implementation)
   final List<String> _touchQueue = [];
@@ -61,7 +64,27 @@ class _MjpegCameraViewState extends State<MjpegCameraView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _startStream();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      if (!_pausedForLifecycle) {
+        _pausedForLifecycle = true;
+        _stopStream();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_pausedForLifecycle) {
+        _pausedForLifecycle = false;
+        if (!_pausedForFullscreen && mounted) {
+          _startStream();
+        }
+      }
+    }
   }
 
   @override
@@ -69,12 +92,15 @@ class _MjpegCameraViewState extends State<MjpegCameraView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.streamUrl != widget.streamUrl) {
       _stopStream();
-      _startStream();
+      if (!_pausedForFullscreen && !_pausedForLifecycle) {
+        _startStream();
+      }
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _moveTimer?.cancel();
     _stopStream();
     _touchClient.close();
@@ -394,8 +420,13 @@ class _MjpegCameraViewState extends State<MjpegCameraView> {
                         foregroundColor: Colors.white,
                       ),
                       tooltip: 'Expand view',
-                      onPressed: () {
-                        Navigator.of(context).push(
+                      onPressed: () async {
+                        setState(() => _pausedForFullscreen = true);
+                        _stopStream();
+                        // Give single-stream printer cameras a moment to release the socket.
+                        await Future<void>.delayed(const Duration(milliseconds: 120));
+                        if (!context.mounted) return;
+                        await Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (ctx) => Scaffold(
                               backgroundColor: Colors.black,
@@ -419,6 +450,9 @@ class _MjpegCameraViewState extends State<MjpegCameraView> {
                             ),
                           ),
                         );
+                        if (!mounted) return;
+                        setState(() => _pausedForFullscreen = false);
+                        _startStream();
                       },
                       icon: const Icon(Icons.open_in_full_rounded, size: 18),
                     ),
