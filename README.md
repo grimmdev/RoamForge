@@ -34,6 +34,28 @@ You can also open already-sliced G-code files to preview layers and upload them 
 
 On first launch, RoamForge checks for the FlashForge profile bundle and slicer setup. You can re-check or update anytime under **Settings > Dependencies & Updates**.
 
+## Running the Server with Docker
+
+You can run the full web UI, OrcaSlicer backend, and optional MCP endpoint in one container:
+
+```yaml
+services:
+  roamforge-server:
+    image: ghcr.io/grimmdev/roamforge-server:latest
+    container_name: roamforge-server
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    environment:
+      - SLICE_TIMEOUT_SEC=180
+      - ENABLE_MCP=1
+      # - ROAMFORGE_API_KEY=change-me
+      # - PRINTER_URL=http://192.168.1.50:7125
+      # - MCP_TOOLS=server_health,slice_stl,get_printer_status,get_camera_snapshot
+```
+
+Open `http://<server-ip>:8088` after starting it. For all environment variables and API details, see [server/README.md](server/README.md).
+
 ## Running From Source
 
 Requires Flutter 3.41+ (Dart 3.11+).
