@@ -417,6 +417,11 @@ class SettingsScreen extends StatelessWidget {
                       icon: const Icon(Icons.favorite_outline_rounded, size: 18),
                       label: const Text('Ko-fi'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () => AppUpdater.openUrl('https://discord.gg/9sbGyYCQ4S'),
+                      icon: const Icon(Icons.forum_outlined, size: 18),
+                      label: const Text('Discord'),
+                    ),
                   ],
                 ),
               ],
