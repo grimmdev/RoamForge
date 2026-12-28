@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import '../core/models/printer_models.dart';
 import 'printer_driver.dart';
+import 'tcp_client.dart';
 
 /// Stock FlashForge LAN driver (no Z-Mod required).
 ///
@@ -184,24 +184,8 @@ class FlashforgeLanDriver implements PrinterDriver {
     ));
   }
 
-  Future<String> _sendTcp(String command) async {
-    final socket = await Socket.connect(
-      config.host,
-      8899,
-      timeout: const Duration(seconds: 4),
-    );
-    try {
-      socket.write('$command\r\n');
-      await socket.flush();
-      final chunks = <int>[];
-      await socket.timeout(const Duration(seconds: 3)).forEach(chunks.addAll);
-      return utf8.decode(chunks, allowMalformed: true).trim();
-    } on TimeoutException {
-      return 'OK (no response body)';
-    } finally {
-      socket.destroy();
-    }
-  }
+  Future<String> _sendTcp(String command) =>
+      sendTcpLine(config.host, 8899, command);
 
   @override
   Future<void> disconnect() async {

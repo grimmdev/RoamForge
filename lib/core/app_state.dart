@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../drivers/flashforge_lan_driver.dart';
@@ -260,7 +260,14 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
 
-    if (_mcpEnabled && (Platform.isWindows || Platform.isLinux)) {
+    if (kIsWeb && _remoteSlicerUrl.isEmpty) {
+      _remoteSlicerUrl = Uri.base.origin;
+    }
+
+    if (_mcpEnabled &&
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
       try {
         await _mcpServer.start(port: _mcpPort);
         _mcpError = null;
@@ -680,7 +687,10 @@ class AppState extends ChangeNotifier {
   Future<void> setMcpEnabled(bool enabled) async {
     _mcpEnabled = enabled;
     _mcpError = null;
-    if (enabled && (Platform.isWindows || Platform.isLinux)) {
+    if (enabled &&
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
       try {
         await _mcpServer.start(port: _mcpPort);
       } catch (e) {
@@ -697,7 +707,10 @@ class AppState extends ChangeNotifier {
   Future<void> setMcpPort(int port) async {
     _mcpPort = port.clamp(1024, 65535);
     _mcpError = null;
-    if (_mcpEnabled && (Platform.isWindows || Platform.isLinux)) {
+    if (_mcpEnabled &&
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
       try {
         await _mcpServer.start(port: _mcpPort);
       } catch (e) {

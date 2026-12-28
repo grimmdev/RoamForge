@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
@@ -69,13 +69,21 @@ class AppUpdater {
       final url = a['browser_download_url'] as String?;
       if (url == null) continue;
 
-      if (Platform.isAndroid && lower.endsWith('.apk')) {
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          lower.endsWith('.apk')) {
         return (url: url, name: name);
       }
-      if (Platform.isWindows && lower.contains('windows') && lower.endsWith('.zip')) {
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.windows &&
+          lower.contains('windows') &&
+          lower.endsWith('.zip')) {
         return (url: url, name: name);
       }
-      if (Platform.isLinux && lower.contains('linux') && lower.endsWith('.tar.gz')) {
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.linux &&
+          lower.contains('linux') &&
+          lower.endsWith('.tar.gz')) {
         return (url: url, name: name);
       }
     }

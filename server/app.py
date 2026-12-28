@@ -14,8 +14,9 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(title="RoamForge Slice Server", version="1.1.0")
+app = FastAPI(title="RoamForge Server", version="1.1.0")
 
 ORCA_BIN = os.environ.get("ORCA_SLICER_BIN", "orca-slicer")
 USE_XVFB = os.environ.get("USE_XVFB", "1") == "1"
@@ -391,3 +392,8 @@ async def mcp_endpoint(
             "error": {"code": -32601, "message": f"Unknown method: {method}"},
         }
     )
+
+
+_STATIC_DIR = Path(__file__).parent / "static"
+if _STATIC_DIR.is_dir() and (_STATIC_DIR / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="web")
