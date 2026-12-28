@@ -4,6 +4,7 @@
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-blue?style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
 [![Server Image](https://img.shields.io/badge/docker-ghcr.io%2Fgrimmdev%2Froamforge--server-2496ED?style=flat-square)](https://github.com/grimmdev/RoamForge/pkgs/container/roamforge-server)
 [![GitHub](https://img.shields.io/badge/source-GitHub-181717?style=flat-square)](https://github.com/grimmdev/RoamForge)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![Ko-fi](https://img.shields.io/badge/support-Ko--fi-FF5E5B?style=flat-square)](https://ko-fi.com/grimmdev)
 
 RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, Linux, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
