@@ -29,11 +29,20 @@ ARG TARGETARCH
 RUN set -eux; \
     URL="${ORCA_APPIMAGE_URL}"; \
     if [ -z "${URL}" ]; then \
-      ARCH_RE="x86_64"; \
-      if [ "${TARGETARCH}" = "arm64" ]; then ARCH_RE="aarch64"; fi; \
-      URL="$(curl -fsSL https://api.github.com/repos/OrcaSlicer/OrcaSlicer/releases/latest \
-        | jq -r --arg a "${ARCH_RE}" '.assets[] | select(.name | test("Linux.*" + $a + ".*AppImage$|Linux_AppImage_.*" + $a + ".*AppImage$")) | .browser_download_url' \
-        | head -n 1)"; \
+      RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/OrcaSlicer/OrcaSlicer/releases/latest)"; \
+      if [ "${TARGETARCH}" = "arm64" ]; then \
+        URL="$(printf '%s' "${RELEASE_JSON}" \
+          | jq -r '.assets[] | select(.name | test("Linux.*AppImage$") and contains("aarch64")) | .browser_download_url' \
+          | head -n 1)"; \
+      else \
+        URL="$(printf '%s' "${RELEASE_JSON}" \
+          | jq -r '.assets[] | select(.name | test("Linux.*AppImage$") and (contains("aarch64") | not) and (contains("arm64") | not)) | .browser_download_url' \
+          | head -n 1)"; \
+      fi; \
+    fi; \
+    if [ -z "${URL}" ] || [ "${URL}" = "null" ]; then \
+      echo "Could not find OrcaSlicer Linux AppImage URL for TARGETARCH=${TARGETARCH}" >&2; \
+      exit 1; \
     fi; \
     curl -fsSL "${URL}" -o /tmp/orca.AppImage; \
     chmod +x /tmp/orca.AppImage; \
