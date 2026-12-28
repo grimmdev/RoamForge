@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_updater.dart';
@@ -5,6 +6,7 @@ import 'screens/control_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/files_slice_screen.dart';
 import 'screens/printers_settings_screen.dart';
+import 'screens/settings_screen.dart';
 import 'widgets/mini_status_bar.dart';
 
 class HomeShell extends StatefulWidget {
@@ -14,12 +16,34 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell>
+    with SingleTickerProviderStateMixin {
   int _index = 0;
+  late final AnimationController _tabController;
+  late final Animation<double> _fadeAnimation;
+  late final Animation<Offset> _slideAnimation;
 
   @override
   void initState() {
     super.initState();
+    _tabController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 200),
+      value: 1,
+    );
+    _fadeAnimation = CurvedAnimation(
+      parent: _tabController,
+      curve: Curves.easeOutCubic,
+    );
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.025),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _tabController,
+        curve: Curves.easeOutCubic,
+      ),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         AppUpdater.checkAndPrompt(context);
@@ -27,8 +51,16 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
   void _navigate(int target) {
+    if (target == _index) return;
     setState(() => _index = target);
+    _tabController.forward(from: 0);
   }
 
   static const _destinations = [
@@ -51,6 +83,11 @@ class _HomeShellState extends State<HomeShell> {
       icon: Icon(Icons.router_outlined),
       selectedIcon: Icon(Icons.router_rounded),
       label: 'Printers',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.settings_outlined),
+      selectedIcon: Icon(Icons.settings_rounded),
+      label: 'Settings',
     ),
   ];
 
@@ -75,6 +112,11 @@ class _HomeShellState extends State<HomeShell> {
       selectedIcon: Icon(Icons.router_rounded),
       label: Text('Printers'),
     ),
+    NavigationRailDestination(
+      icon: Icon(Icons.settings_outlined),
+      selectedIcon: Icon(Icons.settings_rounded),
+      label: Text('Settings'),
+    ),
   ];
 
   @override
@@ -83,28 +125,24 @@ class _HomeShellState extends State<HomeShell> {
     final useRail = width >= 720;
 
     final activeScreen = switch (_index) {
-      0 => KeyedSubtree(key: const ValueKey(0), child: DashboardScreen(onNavigate: _navigate)),
-      1 => const KeyedSubtree(key: ValueKey(1), child: ControlScreen()),
-      2 => const KeyedSubtree(key: ValueKey(2), child: FilesSliceScreen()),
-      _ => const KeyedSubtree(key: ValueKey(3), child: PrintersSettingsScreen()),
+      0 => DashboardScreen(onNavigate: _navigate),
+      1 => const ControlScreen(),
+      2 => const FilesSliceScreen(),
+      3 => const PrintersSettingsScreen(),
+      _ => const SettingsScreen(),
     };
 
-    final body = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.025),
-            end: Offset.zero,
-          ).animate(animation),
-          child: child,
-        ),
-      ),
-      child: activeScreen,
-    );
+    final isWindows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+    final body = isWindows
+        ? activeScreen
+        : FadeTransition(
+            opacity: _fadeAnimation,
+            child: SlideTransition(
+              position: _slideAnimation,
+              child: activeScreen,
+            ),
+          );
 
     if (useRail) {
       return Scaffold(

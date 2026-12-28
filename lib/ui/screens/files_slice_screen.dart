@@ -14,7 +14,7 @@ import '../../slicer/slicer_service.dart';
 import '../../slicer/stl_parser.dart';
 import '../widgets/build_plate_viewport.dart';
 
-enum _SliceTab { plate, settings, files }
+enum _SliceTab { plate, files }
 
 const _brimTypeLabels = <String, String>{
   'no_brim': 'No Brim',
@@ -55,6 +55,7 @@ class FilesSliceScreen extends StatefulWidget {
 
 class _FilesSliceScreenState extends State<FilesSliceScreen> {
   _SliceTab _tab = _SliceTab.plate;
+  bool _showSettings = false;
 
   StlMesh? _mesh;
   Uint8List? _meshBytes;
@@ -275,179 +276,115 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
     final filament = FlashForgePresets.filaments[selectedFilament];
     final (plateW, plateD, _) = _parseBuildVolume(machine.buildVolume);
 
-    return CustomScrollView(
-      slivers: [
-        SliverAppBar(
-          floating: true,
-          title: const Text('Slice Workspace'),
-          actions: [
-            if (_tab == _SliceTab.files)
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: IconButton(
-                  tooltip: 'Refresh printer files',
-                  onPressed: (connected && !state.loadingFiles)
-                      ? () => state.refreshFiles()
-                      : null,
-                  icon: const Icon(Icons.refresh_rounded),
+    final topActionBar = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: _pickStl,
+                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                  label: const Text('Import STL'),
                 ),
-              ),
-          ],
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-          sliver: SliverList.list(
-            children: [
-              // Workspace View Switcher
-              SegmentedButton<_SliceTab>(
-                segments: const [
-                  ButtonSegment(
-                    value: _SliceTab.plate,
-                    icon: Icon(Icons.view_in_ar_rounded),
-                    label: Text('Plate'),
+                FilledButton.tonalIcon(
+                  onPressed: _pickGcode,
+                  icon: const Icon(Icons.route_rounded, size: 18),
+                  label: const Text('Preview G-Code'),
+                ),
+                FilterChip(
+                  avatar: Icon(
+                    _showSettings
+                        ? Icons.expand_less_rounded
+                        : Icons.tune_rounded,
+                    size: 18,
                   ),
-                  ButtonSegment(
-                    value: _SliceTab.settings,
-                    icon: Icon(Icons.tune_rounded),
-                    label: Text('Settings'),
+                  label: Text(_showSettings ? 'Hide Settings' : 'Slice Settings'),
+                  selected: _showSettings,
+                  onSelected: (v) => setState(() => _showSettings = v),
+                ),
+                if (_mesh != null && _toolpath == null)
+                  FilterChip(
+                    avatar: const Icon(Icons.grid_4x4_rounded, size: 16),
+                    label: const Text('Wireframe'),
+                    selected: _wireframe,
+                    onSelected: (v) => setState(() => _wireframe = v),
                   ),
-                  ButtonSegment(
-                    value: _SliceTab.files,
-                    icon: Icon(Icons.folder_outlined),
-                    label: Text('Files'),
+                if (_toolpath != null)
+                  FilterChip(
+                    avatar: const Icon(Icons.timeline_rounded, size: 16),
+                    label: const Text('Travel'),
+                    selected: _showTravel,
+                    onSelected: (v) => setState(() => _showTravel = v),
+                  ),
+              ],
+            ),
+            if (!_showSettings) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('${state.sliceLayerHeight.toStringAsFixed(2)} mm'),
+                    onPressed: () => setState(() => _showSettings = true),
+                  ),
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '${state.sliceInfillPercent}% ${_infillPatternLabels[state.sliceInfillPattern] ?? state.sliceInfillPattern}',
+                    ),
+                    onPressed: () => setState(() => _showSettings = true),
+                  ),
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('Supports'),
+                    selected: state.sliceSupports,
+                    onSelected: state.setSliceSupports,
+                  ),
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      state.sliceBrimType == 'no_brim'
+                          ? 'Brim'
+                          : (_brimTypeLabels[state.sliceBrimType] ?? 'Brim'),
+                    ),
+                    selected: state.sliceBrimType != 'no_brim',
+                    onSelected: (v) =>
+                        state.setSliceBrimType(v ? 'outer_only' : 'no_brim'),
+                  ),
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('${state.sliceNozzleTemp}°/${state.sliceBedTemp}°'),
+                    onPressed: () => setState(() => _showSettings = true),
                   ),
                 ],
-                selected: {_tab},
-                onSelectionChanged: (sel) {
-                  final next = sel.first;
-                  setState(() => _tab = next);
-                  if (next == _SliceTab.files && connected && !state.loadingFiles) {
-                    state.refreshFiles();
-                  }
-                },
               ),
-              const SizedBox(height: 16),
+            ],
+          ],
+        ),
+      ),
+    );
 
-              if (_tab == _SliceTab.plate) ...[
-                // 3D Interactive Build Plate Viewport
-                BuildPlateViewport(
-                  plateWidth: plateW,
-                  plateDepth: plateD,
-                  mesh: _mesh,
-                  meshScale: _meshScale,
-                  meshRotationZDeg: _meshRotationZ,
-                  toolpath: _toolpath,
-                  maxVisibleLayer: _maxVisibleLayer,
-                  showTravelMoves: _showTravel,
-                  wireframe: _wireframe,
-                ),
-                const SizedBox(height: 12),
+    final viewport = BuildPlateViewport(
+      plateWidth: plateW,
+      plateDepth: plateD,
+      mesh: _mesh,
+      meshScale: _meshScale,
+      meshRotationZDeg: _meshRotationZ,
+      toolpath: _toolpath,
+      maxVisibleLayer: _maxVisibleLayer,
+      showTravelMoves: _showTravel,
+      wireframe: _wireframe,
+    );
 
-                // Import & View Mode Actions
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _pickStl,
-                      icon: const Icon(Icons.file_upload_outlined),
-                      label: const Text('Import STL'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: _pickGcode,
-                      icon: const Icon(Icons.route_rounded),
-                      label: const Text('Preview G-Code'),
-                    ),
-                    if (_mesh != null && _toolpath == null)
-                      FilterChip(
-                        avatar: const Icon(Icons.grid_4x4_rounded, size: 16),
-                        label: const Text('Wireframe'),
-                        selected: _wireframe,
-                        onSelected: (v) => setState(() => _wireframe = v),
-                      ),
-                    if (_toolpath != null)
-                      FilterChip(
-                        avatar: const Icon(Icons.timeline_rounded, size: 16),
-                        label: const Text('Travel'),
-                        selected: _showTravel,
-                        onSelected: (v) => setState(() => _showTravel = v),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                // Quick Slice Settings Bar (always visible on Plate tab)
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.tune_rounded, size: 18),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'Quick Slice Settings',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            const Spacer(),
-                            TextButton(
-                              onPressed: () => setState(() => _tab = _SliceTab.settings),
-                              child: const Text('All Settings'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            ActionChip(
-                              label: Text('${state.sliceLayerHeight.toStringAsFixed(2)} mm'),
-                              onPressed: () => setState(() => _tab = _SliceTab.settings),
-                            ),
-                            ActionChip(
-                              label: Text(
-                                '${state.sliceInfillPercent}% ${_infillPatternLabels[state.sliceInfillPattern] ?? state.sliceInfillPattern}',
-                              ),
-                              onPressed: () => setState(() => _tab = _SliceTab.settings),
-                            ),
-                            FilterChip(
-                              label: const Text('Supports'),
-                              selected: state.sliceSupports,
-                              onSelected: state.setSliceSupports,
-                            ),
-                            if (state.sliceSupports) ...[
-                              ActionChip(
-                                label: Text(
-                                  '${_supportTypeLabels[state.sliceSupportType] ?? state.sliceSupportType} • ${state.sliceSupportAngle}°',
-                                ),
-                                onPressed: () => setState(() => _tab = _SliceTab.settings),
-                              ),
-                            ],
-                            FilterChip(
-                              label: Text(
-                                state.sliceBrimType == 'no_brim'
-                                    ? 'Brim'
-                                    : (_brimTypeLabels[state.sliceBrimType] ?? 'Brim'),
-                              ),
-                              selected: state.sliceBrimType != 'no_brim',
-                              onSelected: (v) =>
-                                  state.setSliceBrimType(v ? 'outer_only' : 'no_brim'),
-                            ),
-                            ActionChip(
-                              label: Text('${state.sliceNozzleTemp}°/${state.sliceBedTemp}°'),
-                              onPressed: () => setState(() => _tab = _SliceTab.settings),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-
+    final plateChildren = <Widget>[
                 // Layer Preview Slider (when G-code is loaded)
                 if (_toolpath != null && _toolpath!.layers.isNotEmpty) ...[
                   Card(
@@ -464,13 +401,29 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                                 'Layer ${_maxVisibleLayer + 1} / ${_toolpath!.layers.length}',
                                 style: const TextStyle(fontWeight: FontWeight.w700),
                               ),
-                              const Spacer(),
-                              Text(
-                                '${(_toolpath!.estimatedFilamentMm / 1000).toStringAsFixed(2)} m filament',
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
-                                    ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: const Icon(Icons.scale_rounded, size: 14),
+                                label: Text('${_toolpath!.displayGrams.toStringAsFixed(1)} g'),
                               ),
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: const Icon(Icons.straighten_rounded, size: 14),
+                                label: Text('${(_toolpath!.estimatedFilamentMm / 1000).toStringAsFixed(2)} m'),
+                              ),
+                              if (_toolpath!.estimatedPrintTime != null)
+                                Chip(
+                                  visualDensity: VisualDensity.compact,
+                                  avatar: const Icon(Icons.schedule_rounded, size: 14),
+                                  label: Text(_toolpath!.estimatedPrintTime!),
+                                ),
                             ],
                           ),
                           Slider(
@@ -480,29 +433,6 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                                 .toDouble()
                                 .clamp(0, (_toolpath!.layers.length - 1).toDouble()),
                             onChanged: (v) => setState(() => _maxVisibleLayer = v.round()),
-                          ),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FilledButton.tonalIcon(
-                                  onPressed: (connected && !_uploading)
-                                      ? () => _uploadGcode(state, startPrint: false)
-                                      : null,
-                                  icon: const Icon(Icons.cloud_upload_outlined),
-                                  label: const Text('Upload'),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: FilledButton.icon(
-                                  onPressed: (connected && !_uploading)
-                                      ? () => _uploadGcode(state, startPrint: true)
-                                      : null,
-                                  icon: const Icon(Icons.print_rounded),
-                                  label: const Text('Upload & Print'),
-                                ),
-                              ),
-                            ],
                           ),
                         ],
                       ),
@@ -560,21 +490,6 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             value: _meshRotationZ,
                             onChanged: (v) => setState(() => _meshRotationZ = v),
                           ),
-                          const SizedBox(height: 6),
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: _slicing ? null : () => _runSlice(state, deps),
-                              icon: _slicing
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    )
-                                  : const Icon(Icons.auto_fix_high_rounded),
-                              label: Text(_slicing ? 'Slicing…' : 'Slice Model'),
-                            ),
-                          ),
                           if (_sliceError != null) ...[
                             const SizedBox(height: 10),
                             Text(
@@ -616,16 +531,59 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                     ),
                   ),
                 ],
-              ] else if (_tab == _SliceTab.settings) ...[
+
+                // Bottom Slice & Export Actions
+                if (_mesh != null || (_toolpath != null && _toolpath!.layers.isNotEmpty)) ...[
+                  const SizedBox(height: 14),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          if (_mesh != null)
+                            FilledButton.icon(
+                              onPressed: _slicing ? null : () => _runSlice(state, deps),
+                              icon: _slicing
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.auto_fix_high_rounded),
+                              label: Text(_slicing ? 'Slicing…' : 'Slice Model'),
+                            ),
+                          if (_toolpath != null && _toolpath!.layers.isNotEmpty) ...[
+                            FilledButton.tonalIcon(
+                              onPressed: (connected && !_uploading)
+                                  ? () => _uploadGcode(state, startPrint: false)
+                                  : null,
+                              icon: const Icon(Icons.cloud_upload_outlined),
+                              label: const Text('Upload'),
+                            ),
+                            FilledButton.icon(
+                              onPressed: (connected && !_uploading)
+                                  ? () => _uploadGcode(state, startPrint: true)
+                                  : null,
+                              icon: const Icon(Icons.print_rounded),
+                              label: const Text('Upload & Print'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+    ];
+
+    final settingsChildren = <Widget>[
                 // 1. Quality
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Quality', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
+                _SettingsSection(
+                  title: 'Quality',
+                  summary: '${state.sliceLayerHeight.toStringAsFixed(2)} mm',
+                  initiallyExpanded: true,
+                  children: [
                         _SliderRow(
                           label: 'Layer Height',
                           valueLabel: '${state.sliceLayerHeight.toStringAsFixed(2)} mm',
@@ -655,21 +613,17 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             if (v != null) state.setSliceSeamPosition(v);
                           },
                         ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
                 // 2. Strength
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Strength', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
+                _SettingsSection(
+                  title: 'Strength',
+                  summary:
+                      '${state.sliceWallLoops} walls • ${state.sliceInfillPercent}% ${_infillPatternLabels[state.sliceInfillPattern] ?? state.sliceInfillPattern}',
+                  initiallyExpanded: true,
+                  children: [
                         _SliderRow(
                           label: 'Wall Loops',
                           valueLabel: '${state.sliceWallLoops}',
@@ -717,20 +671,18 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             if (v != null) state.setSliceInfillPattern(v);
                           },
                         ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
                 // 3. Support
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Support', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                _SettingsSection(
+                  title: 'Support',
+                  summary: state.sliceSupports
+                      ? '${_supportTypeLabels[state.sliceSupportType] ?? state.sliceSupportType} • ${state.sliceSupportAngle}°'
+                      : 'Off',
+                  initiallyExpanded: false,
+                  children: [
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('Enable Supports'),
@@ -765,21 +717,16 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             onChanged: state.setSliceSupportPlateOnly,
                           ),
                         ],
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
                 // 4. Plate Adhesion
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Plate Adhesion', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
+                _SettingsSection(
+                  title: 'Plate Adhesion',
+                  summary: _brimTypeLabels[state.sliceBrimType] ?? state.sliceBrimType,
+                  initiallyExpanded: false,
+                  children: [
                         DropdownButtonFormField<String>(
                           initialValue: state.sliceBrimType,
                           decoration: const InputDecoration(labelText: 'Brim Type'),
@@ -811,21 +758,16 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                           value: state.sliceSkirtLoops.toDouble().clamp(0, 5),
                           onChanged: (v) => state.setSliceSkirtLoops(v.round()),
                         ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
                 // 5. Speed
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Speed', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
+                _SettingsSection(
+                  title: 'Speed',
+                  summary: '${state.sliceOuterWallSpeed} mm/s',
+                  initiallyExpanded: false,
+                  children: [
                         _SliderRow(
                           label: 'Outer Wall',
                           valueLabel: '${state.sliceOuterWallSpeed} mm/s',
@@ -862,21 +804,16 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                           value: state.sliceTravelSpeed.toDouble().clamp(100, 600),
                           onChanged: (v) => state.setSliceTravelSpeed(v.round()),
                         ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
                 // 6. Filament & Cooling
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Filament & Cooling', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
+                _SettingsSection(
+                  title: 'Filament & Cooling',
+                  summary: '${state.sliceNozzleTemp}° / ${state.sliceBedTemp}°',
+                  initiallyExpanded: false,
+                  children: [
                         _SliderRow(
                           label: 'Nozzle Temperature',
                           valueLabel: '${state.sliceNozzleTemp}°C',
@@ -904,21 +841,16 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                           value: state.sliceFanMaxSpeed.toDouble().clamp(0, 100),
                           onChanged: (v) => state.setSliceFanMaxSpeed(v.round()),
                         ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
                 // 7. Printer & Profile Presets
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Machine & Profile', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 12),
+                _SettingsSection(
+                  title: 'Machine & Profile',
+                  summary: machine.name,
+                  initiallyExpanded: false,
+                  children: [
                         DropdownButtonFormField<int>(
                           initialValue: selectedMachine,
                           decoration: const InputDecoration(labelText: 'Printer Machine'),
@@ -1002,11 +934,11 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-              ] else ...[
+    ];
+
+    final filesChildren = <Widget>[
                 // Remote Printer Files Tab
                 if (state.loadingFiles && state.files.isNotEmpty) ...[
                   ClipRRect(
@@ -1116,8 +1048,133 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                       ),
                     ),
                   ),
-              ],
-            ],
+    ];
+
+    return CustomScrollView(
+      slivers: [
+        SliverAppBar(
+          floating: true,
+          title: const Text('Slice Workspace'),
+          actions: [
+            if (_tab == _SliceTab.files)
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: IconButton(
+                  tooltip: 'Refresh printer files',
+                  onPressed: (connected && !state.loadingFiles)
+                      ? () => state.refreshFiles()
+                      : null,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ),
+          ],
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+          sliver: SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: _tab == _SliceTab.files ? 1000 : 1240,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Unified Workspace Switcher (Plate + collapsible Settings, or Files)
+                    Align(
+                      alignment: Alignment.center,
+                      child: SegmentedButton<_SliceTab>(
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        segments: const [
+                          ButtonSegment(
+                            value: _SliceTab.plate,
+                            icon: Icon(Icons.view_in_ar_rounded, size: 18),
+                            label: Text('Plate'),
+                          ),
+                          ButtonSegment(
+                            value: _SliceTab.files,
+                            icon: Icon(Icons.folder_outlined, size: 18),
+                            label: Text('Files'),
+                          ),
+                        ],
+                        selected: {_tab},
+                        onSelectionChanged: (sel) {
+                          final next = sel.first;
+                          setState(() => _tab = next);
+                          if (next == _SliceTab.files &&
+                              connected &&
+                              !state.loadingFiles) {
+                            state.refreshFiles();
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (_tab == _SliceTab.files)
+                      ...filesChildren
+                    else ...[
+                      viewport,
+                      const SizedBox(height: 12),
+                      topActionBar,
+                      if (_showSettings) ...[
+                        const SizedBox(height: 12),
+                        LayoutBuilder(
+                          builder: (ctx, constraints) {
+                            final cards = settingsChildren
+                                .whereType<_SettingsSection>()
+                                .toList();
+                            if (constraints.maxWidth >= 760) {
+                              final half = (cards.length + 1) ~/ 2;
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (var i = 0; i < half; i++) ...[
+                                          if (i > 0) const SizedBox(height: 10),
+                                          cards[i],
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (var i = half;
+                                            i < cards.length;
+                                            i++) ...[
+                                          if (i > half)
+                                            const SizedBox(height: 10),
+                                          cards[i],
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: settingsChildren,
+                            );
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      ...plateChildren,
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ],
@@ -1182,6 +1239,62 @@ class _FileLoadingPlaceholder extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SettingsSection extends StatelessWidget {
+  final String title;
+  final String? summary;
+  final bool initiallyExpanded;
+  final List<Widget> children;
+
+  const _SettingsSection({
+    required this.title,
+    this.summary,
+    this.initiallyExpanded = false,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        initiallyExpanded: initiallyExpanded,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ),
+            if (summary != null) ...[
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  summary!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        children: children,
       ),
     );
   }

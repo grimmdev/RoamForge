@@ -30,8 +30,11 @@ endsolid tri
     expect(mesh.center.y, closeTo(0, 1e-4));
   });
 
-  test('GcodeParser splits layers and estimates filament length', () {
+  test('GcodeParser splits layers and extracts filament grams and print time', () {
     const gcode = '''
+; filament used [mm] = 1402.61
+; total filament used [g] = 4.18
+; estimated printing time (normal mode) = 31m 48s
 M83
 G1 X10 Y10 Z0.2 F3000
 G1 X30 Y10 E2.5 F1200
@@ -41,7 +44,9 @@ G1 X30 Y30 E3.0 F1200
 ''';
     final tp = GcodeParser.parse(gcode, name: 'box.gcode');
     expect(tp.layers.length, 2);
-    expect(tp.estimatedFilamentMm, closeTo(5.5, 1e-4));
+    expect(tp.estimatedFilamentMm, closeTo(1402.61, 1e-2));
+    expect(tp.displayGrams, closeTo(4.18, 1e-2));
+    expect(tp.estimatedPrintTime, '31m 48s');
   });
 
   test('SliceJobOptions generates valid Flash Studio / OrcaSlicer JSON profiles', () {

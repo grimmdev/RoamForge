@@ -33,6 +33,399 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ? _selectedPresetId
         : (state.tempPresets.isNotEmpty ? state.tempPresets.first.id : null);
 
+    final tempsRow = Row(
+      children: [
+        Expanded(
+          child: _TempCard(
+            icon: Icons.thermostat_rounded,
+            label: 'Nozzle',
+            connected: connected,
+            current: t.nozzleTemp,
+            target: t.nozzleTarget,
+            accent: _colorForTemperature(
+              t.nozzleTemp,
+              isBed: false,
+              connected: connected,
+              scheme: scheme,
+            ),
+            onTap: connected
+                ? () => _showTempDialog(
+                      context,
+                      title: 'Nozzle Temperature',
+                      current: t.nozzleTarget,
+                      onSet: (v) => state.driver?.setNozzleTemp(v),
+                    )
+                : null,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _TempCard(
+            icon: Icons.grid_on_rounded,
+            label: 'Bed',
+            connected: connected,
+            current: t.bedTemp,
+            target: t.bedTarget,
+            accent: _colorForTemperature(
+              t.bedTemp,
+              isBed: true,
+              connected: connected,
+              scheme: scheme,
+            ),
+            onTap: connected
+                ? () => _showTempDialog(
+                      context,
+                      title: 'Bed Temperature',
+                      current: t.bedTarget,
+                      onSet: (v) => state.driver?.setBedTemp(v),
+                    )
+                : null,
+          ),
+        ),
+      ],
+    );
+
+    final presetsCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.bookmarks_outlined, size: 18),
+                const SizedBox(width: 8),
+                Text(
+                  'Temperature Presets',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const Spacer(),
+                IconButton.filledTonal(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Create preset',
+                  onPressed: () => _showPresetEditor(context, state),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (state.tempPresets.isEmpty)
+              Text(
+                'No saved presets yet. Tap + to create your own nozzle & bed preset.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: validPresetId,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                      ),
+                      items: state.tempPresets
+                          .map(
+                            (p) => DropdownMenuItem(
+                              value: p.id,
+                              child: Text(
+                                '${p.name} (${p.nozzleTemp.round()}° / ${p.bedTemp.round()}°)',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) => setState(() => _selectedPresetId = v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: (connected && validPresetId != null)
+                        ? () {
+                            final p = state.tempPresets
+                                .firstWhere((e) => e.id == validPresetId);
+                            state.applyTempPreset(p);
+                          }
+                        : null,
+                    child: const Text('Apply'),
+                  ),
+                  IconButton(
+                    tooltip: 'Edit preset',
+                    onPressed: validPresetId == null
+                        ? null
+                        : () {
+                            final p = state.tempPresets
+                                .firstWhere((e) => e.id == validPresetId);
+                            _showPresetEditor(context, state, existing: p);
+                          },
+                    icon: const Icon(Icons.edit_outlined, size: 20),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete preset',
+                    onPressed: validPresetId == null
+                        ? null
+                        : () {
+                            state.deleteTempPreset(validPresetId);
+                            setState(() => _selectedPresetId = null);
+                          },
+                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+
+    final printJobCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  'Print Job',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    t.jobState.label,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: scheme.onSecondaryContainer,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              t.filename.isEmpty ? 'No active job' : t.filename,
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: t.filename.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(
+                value: t.progress.clamp(0.0, 1.0),
+                minHeight: 10,
+                backgroundColor: scheme.surfaceContainerHighest,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '${(t.progress * 100).toStringAsFixed(1)}%',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                Text(
+                  t.totalLayers > 0
+                      ? 'Layer ${t.currentLayer} / ${t.totalLayers}'
+                      : _formatDuration(t.printDurationSeconds),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+            if (connected &&
+                (t.jobState == PrintJobState.printing ||
+                    t.jobState == PrintJobState.paused)) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: t.jobState == PrintJobState.printing
+                          ? () => state.driver?.pausePrint()
+                          : () => state.driver?.resumePrint(),
+                      icon: Icon(t.jobState == PrintJobState.printing
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded),
+                      label: Text(
+                          t.jobState == PrintJobState.printing ? 'Pause' : 'Resume'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: () => state.driver?.cancelPrint(),
+                    icon: Icon(Icons.stop_rounded, color: scheme.error),
+                    label: Text('Cancel', style: TextStyle(color: scheme.error)),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    final quickActionsSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Quick Actions',
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.home_rounded, size: 18),
+              label: const Text('Home All'),
+              onPressed: connected ? () => state.driver?.homeAxes() : null,
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.local_fire_department_rounded, size: 18),
+              label: const Text('Set Nozzle'),
+              onPressed: connected
+                  ? () => _showTempDialog(
+                        context,
+                        title: 'Nozzle Temperature',
+                        current: t.nozzleTarget,
+                        onSet: (v) => state.driver?.setNozzleTemp(v),
+                      )
+                  : null,
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.grid_on_rounded, size: 18),
+              label: const Text('Set Bed'),
+              onPressed: connected
+                  ? () => _showTempDialog(
+                        context,
+                        title: 'Bed Temperature',
+                        current: t.bedTarget,
+                        onSet: (v) => state.driver?.setBedTemp(v),
+                      )
+                  : null,
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.ac_unit_rounded, size: 18),
+              label: const Text('Cool Down'),
+              onPressed: connected
+                  ? () {
+                      state.driver?.setNozzleTemp(0);
+                      state.driver?.setBedTemp(0);
+                    }
+                  : null,
+            ),
+            ActionChip(
+              avatar: Icon(
+                t.ledOn ? Icons.lightbulb_rounded : Icons.lightbulb_outline_rounded,
+                size: 18,
+              ),
+              label: Text(t.ledOn ? 'LED Off' : 'LED On'),
+              onPressed: connected ? () => state.driver?.setLed(!t.ledOn) : null,
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final slotsPreviewSection = t.slots.isNotEmpty
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'Multi-Material Slots',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => onNavigate(1),
+                    child: const Text('Manage'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  for (final slot in t.slots)
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: slot == t.slots.last ? 0 : 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: slot.active
+                                ? scheme.secondaryContainer
+                                : scheme.surfaceContainer,
+                            borderRadius: BorderRadius.circular(18),
+                            border: slot.active
+                                ? Border.all(color: scheme.primary, width: 1.5)
+                                : null,
+                          ),
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 24,
+                                height: 24,
+                                decoration: BoxDecoration(
+                                  color: Color(slot.colorHex),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: scheme.outlineVariant,
+                                    width: 1,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                slot.label,
+                                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
+                              Text(
+                                slot.material,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                      fontSize: 11,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          )
+        : null;
+
     return CustomScrollView(
       slivers: [
         SliverAppBar(
@@ -73,580 +466,246 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-          sliver: SliverList.list(
-            children: [
-              if (printer == null) ...[
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Row(
-                      children: [
-                        Icon(Icons.router_outlined, color: scheme.onSurfaceVariant, size: 28),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+          sliver: SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1240),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (printer == null) ...[
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Row(
                             children: [
-                              Text(
-                                'No printer selected',
-                                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                      fontWeight: FontWeight.w700,
+                              Icon(Icons.router_outlined, color: scheme.onSurfaceVariant, size: 28),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'No printer selected',
+                                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                     ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Add a Moonraker (Z-Mod) or Stock FlashForge LAN printer to start.',
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Add a Moonraker (Z-Mod) or Stock FlashForge LAN printer to start.',
+                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
                                     ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ] else ...[
-                // Compact inline bar for the currently selected printer
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: connected
-                        ? scheme.primaryContainer.withValues(alpha: 0.45)
-                        : scheme.surfaceContainer,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        printerIconForKey(printer.iconKey),
-                        size: 20,
-                        color: printer.colorValue != null
-                            ? Color(printer.colorValue!)
-                            : (connected ? scheme.primary : scheme.onSurfaceVariant),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: 14),
+                    ] else ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: connected
+                              ? scheme.primaryContainer.withValues(alpha: 0.45)
+                              : scheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Row(
                           children: [
-                            Text(
-                              printer.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                            Icon(
+                              printerIconForKey(printer.iconKey),
+                              size: 20,
+                              color: printer.colorValue != null
+                                  ? Color(printer.colorValue!)
+                                  : (connected ? scheme.primary : scheme.onSurfaceVariant),
                             ),
-                            Text(
-                              '${printer.protocol.shortLabel} • ${printer.host}:${printer.port} • ${connected ? t.jobState.label : t.firmwareLabel}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        ),
-                        onPressed: t.connection == ConnectionStateStatus.connecting
-                            ? null
-                            : connected
-                                ? state.disconnect
-                                : state.connect,
-                        icon: Icon(
-                          connected ? Icons.link_off_rounded : Icons.link_rounded,
-                          size: 18,
-                        ),
-                        label: Text(
-                          t.connection == ConnectionStateStatus.connecting
-                              ? 'Connecting…'
-                              : connected
-                                  ? 'Disconnect'
-                                  : 'Connect',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              if (t.statusMessage != null) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline_rounded, size: 16, color: scheme.onErrorContainer),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          t.statusMessage!,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: scheme.onErrorContainer,
-                              ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // Side-by-side Live Camera & Interactive Printer Screen (when available)
-              if (connected && (hasCam || hasScreen)) ...[
-                LayoutBuilder(
-                  builder: (ctx, constraints) {
-                    final camWidget = hasCam
-                        ? MjpegCameraView(
-                            key: ValueKey(t.cameraStreamUrl),
-                            streamUrl: t.cameraStreamUrl!,
-                            label: t.cameraName ?? 'Camera',
-                          )
-                        : null;
-                    final screenWidget = hasScreen
-                        ? MjpegCameraView(
-                            key: ValueKey(t.remoteScreenStreamUrl),
-                            streamUrl: t.remoteScreenStreamUrl!,
-                            label: t.remoteScreenName ?? 'Printer Screen',
-                            touchBaseUrl: t.remoteScreenTouchUrl,
-                            touchWidth: t.remoteScreenWidth,
-                            touchHeight: t.remoteScreenHeight,
-                          )
-                        : null;
-
-                    if (camWidget != null && screenWidget != null) {
-                      if (constraints.maxWidth >= 520) {
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: camWidget),
-                            const SizedBox(width: 12),
-                            Expanded(child: screenWidget),
-                          ],
-                        );
-                      }
-                      return Column(
-                        children: [
-                          camWidget,
-                          const SizedBox(height: 12),
-                          screenWidget,
-                        ],
-                      );
-                    }
-                    return Align(
-                      alignment: Alignment.center,
-                      child: camWidget ?? screenWidget!,
-                    );
-                  },
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // Temperatures Row
-              Row(
-                children: [
-                  Expanded(
-                    child: _TempCard(
-                      icon: Icons.thermostat_rounded,
-                      label: 'Nozzle',
-                      connected: connected,
-                      current: t.nozzleTemp,
-                      target: t.nozzleTarget,
-                      accent: _colorForTemperature(
-                        t.nozzleTemp,
-                        isBed: false,
-                        connected: connected,
-                        scheme: scheme,
-                      ),
-                      onTap: connected
-                          ? () => _showTempDialog(
-                                context,
-                                title: 'Nozzle Temperature',
-                                current: t.nozzleTarget,
-                                onSet: (v) => state.driver?.setNozzleTemp(v),
-                              )
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _TempCard(
-                      icon: Icons.grid_on_rounded,
-                      label: 'Bed',
-                      connected: connected,
-                      current: t.bedTemp,
-                      target: t.bedTarget,
-                      accent: _colorForTemperature(
-                        t.bedTemp,
-                        isBed: true,
-                        connected: connected,
-                        scheme: scheme,
-                      ),
-                      onTap: connected
-                          ? () => _showTempDialog(
-                                context,
-                                title: 'Bed Temperature',
-                                current: t.bedTarget,
-                                onSet: (v) => state.driver?.setBedTemp(v),
-                              )
-                          : null,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-
-              // Custom Temperature Presets
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.bookmarks_outlined, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Temperature Presets',
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          const Spacer(),
-                          IconButton.filledTonal(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Create preset',
-                            onPressed: () => _showPresetEditor(context, state),
-                            icon: const Icon(Icons.add_rounded, size: 18),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      if (state.tempPresets.isEmpty)
-                        Text(
-                          'No saved presets yet. Tap + to create your own nozzle & bed preset.',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                        )
-                      else
-                        Row(
-                          children: [
+                            const SizedBox(width: 10),
                             Expanded(
-                              child: DropdownButtonFormField<String>(
-                                initialValue: validPresetId,
-                                decoration: const InputDecoration(
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                ),
-                                items: state.tempPresets
-                                    .map(
-                                      (p) => DropdownMenuItem(
-                                        value: p.id,
-                                        child: Text(
-                                          '${p.name} (${p.nozzleTemp.round()}° / ${p.bedTemp.round()}°)',
-                                          overflow: TextOverflow.ellipsis,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    printer.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                          fontWeight: FontWeight.w700,
                                         ),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: (v) => setState(() => _selectedPresetId = v),
+                                  ),
+                                  Text(
+                                    '${printer.protocol.shortLabel} • ${printer.host}:${printer.port} • ${connected ? t.jobState.label : t.firmwareLabel}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(width: 8),
-                            FilledButton(
-                              onPressed: (connected && validPresetId != null)
-                                  ? () {
-                                      final p = state.tempPresets
-                                          .firstWhere((e) => e.id == validPresetId);
-                                      state.applyTempPreset(p);
-                                    }
-                                  : null,
-                              child: const Text('Apply'),
-                            ),
-                            IconButton(
-                              tooltip: 'Edit preset',
-                              onPressed: validPresetId == null
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              ),
+                              onPressed: t.connection == ConnectionStateStatus.connecting
                                   ? null
-                                  : () {
-                                      final p = state.tempPresets
-                                          .firstWhere((e) => e.id == validPresetId);
-                                      _showPresetEditor(context, state, existing: p);
-                                    },
-                              icon: const Icon(Icons.edit_outlined, size: 20),
-                            ),
-                            IconButton(
-                              tooltip: 'Delete preset',
-                              onPressed: validPresetId == null
-                                  ? null
-                                  : () {
-                                      state.deleteTempPreset(validPresetId);
-                                      setState(() => _selectedPresetId = null);
-                                    },
-                              icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Active Job Card
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            'Print Job',
-                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: scheme.secondaryContainer,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              t.jobState.label,
-                              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                    color: scheme.onSecondaryContainer,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        t.filename.isEmpty ? 'No active job' : t.filename,
-                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: t.filename.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
-                            ),
-                      ),
-                      const SizedBox(height: 12),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: LinearProgressIndicator(
-                          value: t.progress.clamp(0.0, 1.0),
-                          minHeight: 10,
-                          backgroundColor: scheme.surfaceContainerHighest,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '${(t.progress * 100).toStringAsFixed(1)}%',
-                            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          Text(
-                            t.totalLayers > 0
-                                ? 'Layer ${t.currentLayer} / ${t.totalLayers}'
-                                : _formatDuration(t.printDurationSeconds),
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                          ),
-                        ],
-                      ),
-                      if (connected &&
-                          (t.jobState == PrintJobState.printing ||
-                              t.jobState == PrintJobState.paused)) ...[
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.tonalIcon(
-                                onPressed: t.jobState == PrintJobState.printing
-                                    ? () => state.driver?.pausePrint()
-                                    : () => state.driver?.resumePrint(),
-                                icon: Icon(t.jobState == PrintJobState.printing
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded),
-                                label: Text(
-                                    t.jobState == PrintJobState.printing ? 'Pause' : 'Resume'),
+                                  : connected
+                                      ? state.disconnect
+                                      : state.connect,
+                              icon: Icon(
+                                connected ? Icons.link_off_rounded : Icons.link_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                t.connection == ConnectionStateStatus.connecting
+                                    ? 'Connecting…'
+                                    : connected
+                                        ? 'Disconnect'
+                                        : 'Connect',
                               ),
                             ),
-                            const SizedBox(width: 10),
-                            OutlinedButton.icon(
-                              onPressed: () => state.driver?.cancelPrint(),
-                              icon: Icon(Icons.stop_rounded, color: scheme.error),
-                              label: Text('Cancel', style: TextStyle(color: scheme.error)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (t.statusMessage != null) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: scheme.errorContainer.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.info_outline_rounded, size: 16, color: scheme.onErrorContainer),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                t.statusMessage!,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: scheme.onErrorContainer,
+                                    ),
+                              ),
                             ),
                           ],
                         ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Quick Actions
-              Text(
-                'Quick Actions',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ActionChip(
-                    avatar: const Icon(Icons.home_rounded, size: 18),
-                    label: const Text('Home All'),
-                    onPressed: connected ? () => state.driver?.homeAxes() : null,
-                  ),
-                  ActionChip(
-                    avatar: const Icon(Icons.local_fire_department_rounded, size: 18),
-                    label: const Text('Set Nozzle'),
-                    onPressed: connected
-                        ? () => _showTempDialog(
-                              context,
-                              title: 'Nozzle Temperature',
-                              current: t.nozzleTarget,
-                              onSet: (v) => state.driver?.setNozzleTemp(v),
-                            )
-                        : null,
-                  ),
-                  ActionChip(
-                    avatar: const Icon(Icons.grid_on_rounded, size: 18),
-                    label: const Text('Set Bed'),
-                    onPressed: connected
-                        ? () => _showTempDialog(
-                              context,
-                              title: 'Bed Temperature',
-                              current: t.bedTarget,
-                              onSet: (v) => state.driver?.setBedTemp(v),
-                            )
-                        : null,
-                  ),
-                  ActionChip(
-                    avatar: const Icon(Icons.ac_unit_rounded, size: 18),
-                    label: const Text('Cool Down'),
-                    onPressed: connected
-                        ? () {
-                            state.driver?.setNozzleTemp(0);
-                            state.driver?.setBedTemp(0);
-                          }
-                        : null,
-                  ),
-                  ActionChip(
-                    avatar: Icon(
-                      t.ledOn ? Icons.lightbulb_rounded : Icons.lightbulb_outline_rounded,
-                      size: 18,
-                    ),
-                    label: Text(t.ledOn ? 'LED Off' : 'LED On'),
-                    onPressed: connected ? () => state.driver?.setLed(!t.ledOn) : null,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-
-              // Multi-Material / IFS Slots Preview
-              if (t.slots.isNotEmpty) ...[
-                Row(
-                  children: [
-                    Text(
-                      'Multi-Material Slots',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => onNavigate(1),
-                      child: const Text('Manage'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    for (final slot in t.slots)
-                      Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(right: slot == t.slots.last ? 0 : 8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                            decoration: BoxDecoration(
-                              color: slot.active
-                                  ? scheme.secondaryContainer
-                                  : scheme.surfaceContainer,
-                              borderRadius: BorderRadius.circular(18),
-                              border: slot.active
-                                  ? Border.all(color: scheme.primary, width: 1.5)
-                                  : null,
-                            ),
-                            child: Column(
-                              children: [
-                                Container(
-                                  width: 24,
-                                  height: 24,
-                                  decoration: BoxDecoration(
-                                    color: Color(slot.colorHex),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: scheme.outlineVariant,
-                                      width: 1,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  slot.label,
-                                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                ),
-                                Text(
-                                  slot.material,
-                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                        color: scheme.onSurfaceVariant,
-                                        fontSize: 11,
-                                      ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
                       ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (connected && (hasCam || hasScreen)) ...[
+                      LayoutBuilder(
+                        builder: (ctx, constraints) {
+                          final camWidget = hasCam
+                              ? MjpegCameraView(
+                                  key: ValueKey(t.cameraStreamUrl),
+                                  streamUrl: t.cameraStreamUrl!,
+                                  label: t.cameraName ?? 'Camera',
+                                )
+                              : null;
+                          final screenWidget = hasScreen
+                              ? MjpegCameraView(
+                                  key: ValueKey(t.remoteScreenStreamUrl),
+                                  streamUrl: t.remoteScreenStreamUrl!,
+                                  label: t.remoteScreenName ?? 'Printer Screen',
+                                  touchBaseUrl: t.remoteScreenTouchUrl,
+                                  touchWidth: t.remoteScreenWidth,
+                                  touchHeight: t.remoteScreenHeight,
+                                )
+                              : null;
+
+                          if (camWidget != null && screenWidget != null) {
+                            if (constraints.maxWidth >= 520) {
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: camWidget),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: screenWidget),
+                                ],
+                              );
+                            }
+                            return Column(
+                              children: [
+                                camWidget,
+                                const SizedBox(height: 12),
+                                screenWidget,
+                              ],
+                            );
+                          }
+                          return Align(
+                            alignment: Alignment.center,
+                            child: camWidget ?? screenWidget!,
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    LayoutBuilder(
+                      builder: (ctx, constraints) {
+                        if (constraints.maxWidth >= 900) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    tempsRow,
+                                    const SizedBox(height: 14),
+                                    presetsCard,
+                                    const SizedBox(height: 14),
+                                    quickActionsSection,
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                flex: 2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    printJobCard,
+                                    if (slotsPreviewSection != null) ...[
+                                      const SizedBox(height: 14),
+                                      slotsPreviewSection,
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            tempsRow,
+                            const SizedBox(height: 14),
+                            presetsCard,
+                            const SizedBox(height: 14),
+                            printJobCard,
+                            const SizedBox(height: 14),
+                            quickActionsSection,
+                            if (slotsPreviewSection != null) ...[
+                              const SizedBox(height: 18),
+                              slotsPreviewSection,
+                            ],
+                          ],
+                        );
+                      },
+                    ),
                   ],
                 ),
-              ],
-            ],
+              ),
+            ),
           ),
         ),
       ],

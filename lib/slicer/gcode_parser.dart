@@ -28,6 +28,8 @@ class GcodeToolpath {
   final String name;
   final List<GcodeLayer> layers;
   final double estimatedFilamentMm;
+  final double? estimatedFilamentGrams;
+  final String? estimatedPrintTime;
   final Vec3 min;
   final Vec3 max;
 
@@ -35,12 +37,26 @@ class GcodeToolpath {
     required this.name,
     required this.layers,
     required this.estimatedFilamentMm,
+    this.estimatedFilamentGrams,
+    this.estimatedPrintTime,
     required this.min,
     required this.max,
   });
 
   int get totalSegments =>
       layers.fold(0, (sum, layer) => sum + layer.segments.length);
+
+  /// Filament weight in grams: uses slicer header when present and > 0,
+  /// otherwise estimates from length using 1.75mm diameter and density 1.24 g/cm3.
+  double get displayGrams {
+    if (estimatedFilamentGrams != null && estimatedFilamentGrams! > 0) {
+      return estimatedFilamentGrams!;
+    }
+    const radiusMm = 1.75 / 2.0;
+    const densityGPerCm3 = 1.24;
+    final volumeCm3 = (3.141592653589793 * radiusMm * radiusMm * estimatedFilamentMm) / 1000.0;
+    return volumeCm3 * densityGPerCm3;
+  }
 }
 
 /// Pure-Dart G-code parser for layer-by-layer preview on Android & Desktop.
@@ -53,6 +69,13 @@ class GcodeParser {
     var relativeE = true; // Klipper / Orca-Flashforge default (M83)
     var hasExplicitLayerMarkers = text.contains(';LAYER_CHANGE') || text.contains(';LAYER:');
     var totalFilamentMm = 0.0;
+    double? headerFilamentMm;
+    double? headerFilamentGrams;
+    String? headerPrintTime;
+
+    final mmHeaderRe = RegExp(r';\s*filament used \[mm\]\s*=\s*([\d.]+)');
+    final gHeaderRe = RegExp(r';\s*(?:total )?filament used \[g\]\s*=\s*([\d.]+)');
+    final timeHeaderRe = RegExp(r';\s*estimated printing time(?: \([^)]*\))?\s*=\s*(.+)');
 
     var minX = double.infinity, minY = double.infinity, minZ = double.infinity;
     var maxX = double.negativeInfinity,
@@ -79,6 +102,20 @@ class GcodeParser {
       if (line.startsWith(';')) {
         if (line.contains('LAYER_CHANGE') || line.startsWith(';LAYER:')) {
           flushLayer();
+        } else {
+          final mmMatch = mmHeaderRe.firstMatch(line);
+          if (mmMatch != null) {
+            headerFilamentMm = double.tryParse(mmMatch.group(1)!);
+          }
+          final gMatch = gHeaderRe.firstMatch(line);
+          if (gMatch != null) {
+            final g = double.tryParse(gMatch.group(1)!);
+            if (g != null && g > 0) headerFilamentGrams = g;
+          }
+          final tMatch = timeHeaderRe.firstMatch(line);
+          if (tMatch != null && headerPrintTime == null) {
+            headerPrintTime = tMatch.group(1)!.trim();
+          }
         }
         continue;
       }
@@ -171,7 +208,9 @@ class GcodeParser {
     return GcodeToolpath(
       name: name,
       layers: layers,
-      estimatedFilamentMm: totalFilamentMm,
+      estimatedFilamentMm: headerFilamentMm ?? totalFilamentMm,
+      estimatedFilamentGrams: headerFilamentGrams,
+      estimatedPrintTime: headerPrintTime,
       min: minX.isFinite ? Vec3(minX, minY, minZ) : const Vec3(0, 0, 0),
       max: maxX.isFinite ? Vec3(maxX, maxY, maxZ) : const Vec3(0, 0, 0),
     );

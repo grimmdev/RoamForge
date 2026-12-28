@@ -1,4 +1,5 @@
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -75,6 +76,14 @@ class _RoamForgeAppState extends State<RoamForgeApp> {
             isDark: true,
             pureBlack: state.pureBlack,
           ),
+          builder: (context, child) {
+            if (!kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.windows &&
+                child != null) {
+              return ExcludeSemantics(child: child);
+            }
+            return child ?? const SizedBox.shrink();
+          },
           home: AnimatedSplashGate(
             child: showBootstrap
                 ? BootstrapScreen(

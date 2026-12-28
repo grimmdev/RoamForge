@@ -387,7 +387,8 @@ class _BuildPlatePainter extends CustomPainter {
     // 4. Render STL mesh if loaded
     final m = mesh;
     if (m != null && m.triangles.isNotEmpty) {
-      final lightDir = const Vec3(-0.4, -0.5, 0.77).normalized();
+      final keyLight = const Vec3(-0.35, -0.55, 0.76).normalized();
+      final fillLight = const Vec3(0.55, 0.45, 0.25).normalized();
       final rotRad = meshRotationZDeg * math.pi / 180.0;
       final cr = math.cos(rotRad);
       final sr = math.sin(rotRad);
@@ -400,15 +401,31 @@ class _BuildPlatePainter extends CustomPainter {
       }
 
       final projected = <_ProjectedTri>[];
-      // Cap drawn triangles to keep frame times buttery on very dense meshes.
-      final step = m.triangles.length > 6000 ? (m.triangles.length ~/ 6000) : 1;
+      // Render all triangles for solid fidelity (no Swiss-cheese skipping).
+      // Cap only extreme meshes above 120k triangles to keep UI responsive.
+      final step =
+          m.triangles.length > 120000 ? (m.triangles.length ~/ 120000) : 1;
       for (var i = 0; i < m.triangles.length; i += step) {
         final t = m.triangles[i];
-        final pa = _project(transform(t.a), size, scale);
-        final pb = _project(transform(t.b), size, scale);
-        final pc = _project(transform(t.c), size, scale);
-        final rn = transform(t.normal).normalized();
-        final shade = (rn.dot(lightDir).abs() * 0.65 + 0.35).clamp(0.25, 1.0);
+        final ta = transform(t.a);
+        final tb = transform(t.b);
+        final tc = transform(t.c);
+
+        final pa = _project(ta, size, scale);
+        final pb = _project(tb, size, scale);
+        final pc = _project(tc, size, scale);
+
+        // Screen-space backface culling (right-handed CCW outward normals have
+        // negative 2D cross product in screen coords where Y points down).
+        final area2 = (pb.$1.dx - pa.$1.dx) * (pc.$1.dy - pa.$1.dy) -
+            (pb.$1.dy - pa.$1.dy) * (pc.$1.dx - pa.$1.dx);
+        if (!wireframe && area2 >= 0) continue;
+
+        final geoNormal = (tb - ta).cross(tc - ta).normalized();
+        final key = math.max(0.0, geoNormal.dot(keyLight));
+        final fill = math.max(0.0, geoNormal.dot(fillLight)) * 0.35;
+        final shade = (0.28 + key * 0.62 + fill).clamp(0.22, 1.0);
+
         projected.add(_ProjectedTri(
           pa.$1,
           pb.$1,
@@ -420,10 +437,17 @@ class _BuildPlatePainter extends CustomPainter {
 
       projected.sort((a, b) => b.depth.compareTo(a.depth));
 
-      final wirePaint = Paint()
-        ..color = primaryColor.withValues(alpha: 0.7)
+      final fillPaint = Paint()..style = PaintingStyle.fill;
+      final seamPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8;
+        ..strokeWidth = 0.55;
+      final wirePaint = Paint()
+        ..color = primaryColor.withValues(alpha: 0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.7;
+
+      final shadowColor = Color.lerp(Colors.black, primaryColor, 0.28)!;
+      final highlightColor = Color.lerp(primaryColor, Colors.white, 0.22)!;
 
       for (final tri in projected) {
         final path = Path()
@@ -433,11 +457,14 @@ class _BuildPlatePainter extends CustomPainter {
           ..close();
         if (!wireframe) {
           final color = Color.lerp(
-            Colors.black,
-            primaryColor,
+            shadowColor,
+            highlightColor,
             tri.shade,
           )!;
-          canvas.drawPath(path, Paint()..color = color);
+          fillPaint.color = color;
+          seamPaint.color = color;
+          canvas.drawPath(path, fillPaint);
+          canvas.drawPath(path, seamPaint);
         } else {
           canvas.drawPath(path, wirePaint);
         }
