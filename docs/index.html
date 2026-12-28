@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoamForge — FlashForge Control & Slicing</title>
+  <meta name="description" content="Cross-platform 3D printer controller and OrcaSlicer frontend for FlashForge printers on Android, Windows, Linux, and Web." />
+  <style>
+    :root {
+      --bg: #0b0c10;
+      --bg-elev: #12141b;
+      --surface: rgba(255, 255, 255, 0.045);
+      --surface-hover: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f3f4f7;
+      --muted: #9aa0ae;
+      --accent: #ff6b35;
+      --accent-soft: rgba(255, 107, 53, 0.16);
+      --cyan: #4cc9f0;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      min-height: 100vh;
+      overflow-x: hidden;
+      background:
+        radial-gradient(900px 520px at 78% 18%, rgba(255, 107, 53, 0.13), transparent 65%),
+        radial-gradient(700px 480px at 14% 72%, rgba(76, 201, 240, 0.08), transparent 65%),
+        var(--bg);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      width: min(1220px, calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(14px);
+      background: rgba(11, 12, 16, 0.72);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 800;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), #ff9f43);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 22px rgba(255, 107, 53, 0.45);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: rgba(255, 255, 255, 0.22);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #ff884d);
+      border-color: transparent;
+      color: #0b0c10;
+      box-shadow: 0 8px 28px rgba(255, 107, 53, 0.32);
+    }
+
+    .btn-primary:hover {
+      background: linear-gradient(135deg, #ff7b4a, #ff9a63);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 46px 0 64px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+      gap: 36px;
+      align-items: center;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.8rem;
+      font-family: var(--mono);
+      margin-bottom: 20px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+      animation: pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+
+    h1 {
+      font-size: clamp(2.5rem, 5vw, 4.1rem);
+      line-height: 1.03;
+      letter-spacing: -0.04em;
+      font-weight: 850;
+      margin-bottom: 18px;
+    }
+
+    .gradient-text {
+      background: linear-gradient(120deg, #ff6b35, #ffb703 55%, #4cc9f0);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .lead {
+      font-size: 1.08rem;
+      line-height: 1.65;
+      color: var(--muted);
+      max-width: 510px;
+      margin-bottom: 28px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+
+    .platform-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-family: var(--mono);
+    }
+
+    .platform-pills span {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+    }
+
+    /* Interactive 3D Stage */
+    .stage-card {
+      position: relative;
+      border-radius: 24px;
+      border: 1px solid var(--border);
+      background:
+        radial-gradient(circle at 50% 45%, rgba(255, 107, 53, 0.09), transparent 62%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01));
+      overflow: hidden;
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+    }
+
+    #printerCanvas {
+      display: block;
+      width: 100%;
+      height: 500px;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #printerCanvas:active {
+      cursor: grabbing;
+    }
+
+    .hud-top {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      gap: 10px;
+    }
+
+    .hud-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 12px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: rgba(11, 12, 16, 0.78);
+      backdrop-filter: blur(10px);
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: var(--text);
+    }
+
+    .hud-chip .dim {
+      color: var(--muted);
+    }
+
+    .temp-hot {
+      color: #ff8b5e;
+      font-weight: 700;
+    }
+
+    .temp-bed {
+      color: var(--cyan);
+      font-weight: 700;
+    }
+
+    .hud-controls {
+      padding: 14px 16px;
+      border-top: 1px solid var(--border);
+      background: rgba(11, 12, 16, 0.85);
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+
+    .swatch:hover {
+      transform: scale(1.15);
+    }
+
+    .swatch.active {
+      border-color: #fff;
+      transform: scale(1.12);
+    }
+
+    .scrubber-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      cursor: pointer;
+      height: 4px;
+    }
+
+    .mini-btn {
+      padding: 6px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.76rem;
+      font-family: var(--mono);
+      cursor: pointer;
+    }
+
+    .mini-btn:hover,
+    .mini-btn.active {
+      background: var(--surface-hover);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    /* Sections */
+    section {
+      padding: 58px 0;
+    }
+
+    .section-head {
+      max-width: 620px;
+      margin-bottom: 30px;
+    }
+
+    h2 {
+      font-size: clamp(1.7rem, 3vw, 2.3rem);
+      letter-spacing: -0.03em;
+      margin-bottom: 10px;
+    }
+
+    .section-head p {
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      padding: 22px;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .card:hover {
+      border-color: rgba(255, 255, 255, 0.2);
+      transform: translateY(-2px);
+    }
+
+    .card-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      margin-bottom: 14px;
+    }
+
+    .card h3 {
+      font-size: 1.05rem;
+      margin-bottom: 8px;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.55;
+    }
+
+    /* Download / Server Panel */
+    .deploy-panel {
+      border-radius: 22px;
+      border: 1px solid var(--border);
+      background:
+        linear-gradient(135deg, rgba(255, 107, 53, 0.08), rgba(76, 201, 240, 0.05)),
+        var(--bg-elev);
+      padding: 28px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+      gap: 28px;
+      align-items: center;
+    }
+
+    .dl-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .code-box {
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: #07080b;
+      padding: 16px;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.65;
+      color: #d8dce6;
+      overflow-x: auto;
+    }
+
+    .code-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      color: var(--muted);
+      font-size: 0.75rem;
+    }
+
+    .kw { color: var(--cyan); }
+    .str { color: #ffb703; }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 40px;
+      margin-top: 26px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+
+    .footer-links a:hover {
+      color: var(--text);
+    }
+
+    @media (max-width: 960px) {
+      .hero,
+      .deploy-panel {
+        grid-template-columns: 1fr;
+      }
+
+      .grid-3 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      #printerCanvas {
+        height: 410px;
+      }
+
+      .hud-controls {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 620px) {
+      .nav-links {
+        display: none;
+      }
+
+      .grid-3,
+      .dl-list {
+        grid-template-columns: 1fr;
+      }
+
+      #printerCanvas {
+        height: 340px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#0b0c10" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+            <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
+          </svg>
+        </span>
+        RoamForge
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#download">Downloads</a>
+        <a href="https://github.com/grimmdev/RoamForge" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://ko-fi.com/grimmdev" target="_blank" rel="noreferrer">Ko-fi</a>
+      </nav>
+      <a class="btn btn-primary" href="https://github.com/grimmdev/RoamForge/releases/latest" target="_blank" rel="noreferrer">
+        Latest Release
+      </a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <div class="eyebrow">
+          <span class="dot"></span>
+          <span>v1.1.0 &middot; Android &middot; Windows &middot; Linux &middot; Web</span>
+        </div>
+        <h1>Control, slice, and print from <span class="gradient-text">anywhere.</span></h1>
+        <p class="lead">
+          RoamForge is a cross-platform controller and OrcaSlicer workspace built for FlashForge printers. Connect to Klipper/Moonraker or unmodified stock LAN firmware, watch your camera and printer screen live, and slice straight to the bed.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/grimmdev/RoamForge/releases/latest" target="_blank" rel="noreferrer">
+            Download v1.1.0
+          </a>
+          <a class="btn" href="#download">
+            Run Docker Server
+          </a>
+          <a class="btn" href="https://github.com/grimmdev/RoamForge" target="_blank" rel="noreferrer">
+            View Source
+          </a>
+        </div>
+        <div class="platform-pills">
+          <span>Moonraker / Z-Mod</span>
+          <span>Stock LAN</span>
+          <span>OrcaSlicer</span>
+          <span>MCP Tools</span>
+        </div>
+      </div>
+
+      <div class="stage-card">
+        <div class="hud-top">
+          <div class="hud-chip">
+            <span class="dim">NOZZLE</span>
+            <span class="temp-hot" id="hudNozzle">215°C</span>
+            <span class="dim">BED</span>
+            <span class="temp-bed" id="hudBed">60°C</span>
+          </div>
+          <div class="hud-chip">
+            <span class="dim">LAYER</span>
+            <span id="hudLayer">18 / 26</span>
+          </div>
+        </div>
+
+        <canvas id="printerCanvas" aria-label="Interactive 3D CoreXY printer animation"></canvas>
+
+        <div class="hud-controls">
+          <div class="ctrl-group">
+            <button class="mini-btn active" id="playBtn" type="button">Pause</button>
+            <button class="mini-btn" id="wireBtn" type="button">Wire</button>
+            <button class="mini-btn" id="resetBtn" type="button">Reset</button>
+          </div>
+          <div class="scrubber-wrap">
+            <span id="pctLabel">68%</span>
+            <input id="layerScrub" type="range" min="0" max="100" value="68" aria-label="Print progress" />
+          </div>
+          <div class="ctrl-group" aria-label="Filament color">
+            <button class="swatch active" data-color="#ff6b35" style="background:#ff6b35" title="Ember Orange"></button>
+            <button class="swatch" data-color="#4cc9f0" style="background:#4cc9f0" title="Glacier Cyan"></button>
+            <button class="swatch" data-color="#b57bff" style="background:#b57bff" title="Signal Violet"></button>
+            <button class="swatch" data-color="#80ed99" style="background:#80ed99" title="Acid Mint"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="section-head">
+        <h2>Everything you need next to the bed.</h2>
+        <p>Built to feel fast on a phone, clean on a wide desktop monitor, and ready to run in a container on your local network.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <div class="card-icon">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+          </div>
+          <h3>Multi-Printer Control</h3>
+          <p>Save multiple FlashForge printers with custom icons and colors. Switch between them right from the Home header with live status indicators.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          </div>
+          <h3>Camera & Screen Mirror</h3>
+          <p>Auto-discovers attached webcams and mirrors interactive Z-Mod printer displays side by side, complete with touch forwarding and fullscreen view.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+          </div>
+          <h3>Integrated Slice Workspace</h3>
+          <p>Import STL or G-code files onto a 3D build plate, toggle collapsible print settings, check filament weight and ETA estimates, and upload to print.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          </div>
+          <h3>Scripts & Presets</h3>
+          <p>Save custom nozzle and bed temperature presets plus reusable G-code scripts that can automatically execute whenever a printer connects.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </div>
+          <h3>AI Tool Access (MCP)</h3>
+          <p>Optional MCP server on desktop and Docker builds lets assistants check status, capture camera frames, slice STLs, and run scripts with per-tool toggles.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </div>
+          <h3>Private by Default</h3>
+          <p>No cloud account required. Printer credentials, presets, scripts, and settings stay local and encrypted on desktop and mobile devices.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="deploy-panel">
+        <div>
+          <h2>Run it your way.</h2>
+          <p style="color:var(--muted);line-height:1.6;">
+            Grab the native app for Android, Windows, or Linux, or host the full web UI and OrcaSlicer backend together inside one Docker container.
+          </p>
+          <div class="dl-list">
+            <a class="btn" href="https://github.com/grimmdev/RoamForge/releases/latest" target="_blank" rel="noreferrer">Android APK</a>
+            <a class="btn" href="https://github.com/grimmdev/RoamForge/releases/latest" target="_blank" rel="noreferrer">Windows x64</a>
+            <a class="btn" href="https://github.com/grimmdev/RoamForge/releases/latest" target="_blank" rel="noreferrer">Linux x64</a>
+            <a class="btn" href="https://github.com/grimmdev/RoamForge/pkgs/container/roamforge-server" target="_blank" rel="noreferrer">Docker Package</a>
+          </div>
+        </div>
+
+        <div class="code-box">
+          <div class="code-top">
+            <span>docker run (Web UI + OrcaSlicer + MCP)</span>
+            <button class="mini-btn" id="copyCmdBtn" type="button">Copy</button>
+          </div>
+          <code id="dockerCmd"><span class="kw">docker run</span> -d --name roamforge-server \
+  -p <span class="str">8088:8088</span> \
+  ghcr.io/grimmdev/roamforge-server:latest</code>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>RoamForge &middot; Built for FlashForge printers</div>
+      <div class="footer-links">
+        <a href="https://github.com/grimmdev/RoamForge" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/grimmdev/RoamForge/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/grimmdev/RoamForge/pkgs/container/roamforge-server" target="_blank" rel="noreferrer">GHCR</a>
+        <a href="https://ko-fi.com/grimmdev" target="_blank" rel="noreferrer">Support on Ko-fi</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('printerCanvas');
+      const ctx = canvas.getContext('2d');
+      const playBtn = document.getElementById('playBtn');
+      const wireBtn = document.getElementById('wireBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const scrub = document.getElementById('layerScrub');
+      const pctLabel = document.getElementById('pctLabel');
+      const hudLayer = document.getElementById('hudLayer');
+      const hudNozzle = document.getElementById('hudNozzle');
+      const hudBed = document.getElementById('hudBed');
+      const copyCmdBtn = document.getElementById('copyCmdBtn');
+
+      const totalLayers = 26;
+      let yaw = -0.62;
+      let pitch = 0.42;
+      let zoom = 1.0;
+      let playing = true;
+      let wireframe = false;
+      let progress = 0.68;
+      let filamentColor = '#ff6b35';
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+      let lastTime = performance.now();
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resize);
+      resize();
+
+      function project(x, y, z, w, h, s) {
+        const cy = Math.cos(yaw), sy = Math.sin(yaw);
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const rx = x * cy - y * sy;
+        const ry = x * sy + y * cy;
+        const rz = z - 0.95;
+        const screenY = -ry * sp - rz * cp;
+        const depth = ry * cp - rz * sp;
+        const persp = 4.2 / (4.2 + depth * 0.52);
+        return {
+          x: w * 0.5 + rx * s * persp,
+          y: h * 0.53 + screenY * s * persp,
+          d: depth
+        };
+      }
+
+      function line3(a, b, color, width, w, h, s) {
+        const p1 = project(a[0], a[1], a[2], w, h, s);
+        const p2 = project(b[0], b[1], b[2], w, h, s);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+      }
+
+      function poly3(pts, fill, stroke, lw, w, h, s) {
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const p = project(pt[0], pt[1], pt[2], w, h, s);
+          if (idx === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.closePath();
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = lw;
+          ctx.stroke();
+        }
+      }
+
+      function hexToRgb(hex) {
+        const n = parseInt(hex.slice(1), 16);
+        return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+      }
+
+      function drawPrinter(now) {
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        if (playing) {
+          progress += dt * 0.045;
+          if (progress > 1) progress = 0.06;
+          scrub.value = Math.round(progress * 100);
+          if (!dragging) yaw += dt * 0.14;
+        }
+
+        const pct = Math.round(progress * 100);
+        const activeLayer = Math.max(1, Math.min(totalLayers, Math.ceil(progress * totalLayers)));
+        pctLabel.textContent = pct + '%';
+        hudLayer.textContent = activeLayer + ' / ' + totalLayers;
+        hudNozzle.textContent = (playing ? 214 + Math.round(Math.sin(now * 0.004) * 1.4) : 215) + '°C';
+        hudBed.textContent = '60°C';
+
+        const rect = canvas.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
+        const s = Math.min(w, h) * 0.34 * zoom;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const fw = 1.05;
+        const fh = 1.98;
+        const zBed = 0.24;
+
+        // Soft ambient shadow beneath frame
+        const shadowCenter = project(0, 0, -0.05, w, h, s);
+        const grad = ctx.createRadialGradient(shadowCenter.x, shadowCenter.y, 12, shadowCenter.x, shadowCenter.y, s * 1.35);
+        grad.addColorStop(0, 'rgba(0,0,0,0.48)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(shadowCenter.x, shadowCenter.y, s * 1.25, s * 0.56, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Heated PEI build plate
+        const bw = 0.78;
+        poly3(
+          [[-bw, -bw, zBed], [bw, -bw, zBed], [bw, bw, zBed], [-bw, bw, zBed]],
+          wireframe ? 'rgba(76,201,240,0.06)' : 'rgba(28,32,42,0.92)',
+          'rgba(120,132,158,0.55)',
+          1.4,
+          w, h, s
+        );
+
+        // Bed grid
+        for (let i = -4; i <= 4; i++) {
+          const g = (i / 4) * bw;
+          line3([-bw, g, zBed + 0.002], [bw, g, zBed + 0.002], 'rgba(130,145,175,0.2)', 0.9, w, h, s);
+          line3([g, -bw, zBed + 0.002], [g, bw, zBed + 0.002], 'rgba(130,145,175,0.2)', 0.9, w, h, s);
+        }
+
+        // CoreXY outer frame corners
+        const frameColor = 'rgba(205,214,232,0.48)';
+        const baseColor = 'rgba(135,148,172,0.34)';
+        const corners = [[-fw, -fw], [fw, -fw], [fw, fw], [-fw, fw]];
+        for (let i = 0; i < 4; i++) {
+          const [x1, y1] = corners[i];
+          const [x2, y2] = corners[(i + 1) % 4];
+          line3([x1, y1, 0], [x2, y2, 0], baseColor, 3.0, w, h, s);
+          line3([x1, y1, fh], [x2, y2, fh], frameColor, 2.4, w, h, s);
+          line3([x1, y1, 0], [x1, y1, fh], frameColor, 2.4, w, h, s);
+        }
+
+        // Front-lower accent edge (status bar)
+        line3([-fw * 0.65, -fw, 0.05], [fw * 0.65, -fw, 0.05], filamentColor, 2.2, w, h, s);
+
+        // 3D printed twisted vase / sculpture built layer by layer
+        const rgb = hexToRgb(filamentColor);
+        const layerH = 0.044;
+        const maxPrintH = totalLayers * layerH;
+        const curZ = zBed + activeLayer * layerH;
+        const segs = 28;
+        let headX = 0, headY = 0;
+
+        for (let l = 0; l < activeLayer; l++) {
+          const t = l / totalLayers;
+          const z = zBed + (l + 0.5) * layerH;
+          const rBase = 0.34 + Math.sin(t * Math.PI * 1.15) * 0.14;
+          const twist = t * 1.15;
+          const isTop = l === activeLayer - 1;
+          const alpha = isTop ? 1.0 : wireframe ? 0.55 : 0.42 + t * 0.45;
+          const col = `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha.toFixed(3)})`;
+
+          const partial = isTop ? ((progress * totalLayers) % 1 || 1) : 1;
+          const drawSegs = Math.max(2, Math.floor(segs * partial));
+
+          ctx.beginPath();
+          for (let i = 0; i <= drawSegs; i++) {
+            const ang = (i / segs) * Math.PI * 2;
+            const wave = 1 + 0.14 * Math.sin(ang * 5 + twist);
+            const px = Math.cos(ang) * rBase * wave;
+            const py = Math.sin(ang) * rBase * wave;
+            const p = project(px, py, z, w, h, s);
+            if (i === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+            if (isTop && i === drawSegs) {
+              headX = px;
+              headY = py;
+            }
+          }
+          ctx.strokeStyle = col;
+          ctx.lineWidth = isTop ? 2.8 : wireframe ? 1.0 : 2.1;
+          ctx.stroke();
+        }
+
+        // Moving X/Y gantry rails at active nozzle Z
+        const gantryZ = Math.min(fh - 0.12, curZ + 0.24);
+        line3([-fw + 0.04, headY, gantryZ], [fw - 0.04, headY, gantryZ], 'rgba(220,228,242,0.55)', 2.2, w, h, s);
+        line3([headX, -fw + 0.04, gantryZ + 0.03], [headX, fw - 0.04, gantryZ + 0.03], 'rgba(180,192,216,0.4)', 1.6, w, h, s);
+
+        // Printhead carriage + glowing nozzle tip
+        const tip = project(headX, headY, curZ, w, h, s);
+        const top = project(headX, headY, gantryZ + 0.04, w, h, s);
+        ctx.strokeStyle = '#e6ecf5';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(top.x, top.y);
+        ctx.lineTo(tip.x, tip.y);
+        ctx.stroke();
+
+        // Nozzle glow
+        const nGrad = ctx.createRadialGradient(tip.x, tip.y, 1, tip.x, tip.y, 20);
+        nGrad.addColorStop(0, 'rgba(255,255,255,0.95)');
+        nGrad.addColorStop(0.35, `rgba(${rgb.r},${rgb.g},${rgb.b},0.85)`);
+        nGrad.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
+        ctx.fillStyle = nGrad;
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, 20, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Carriage block
+        const box = project(headX, headY, gantryZ, w, h, s);
+        ctx.fillStyle = '#1b1f2a';
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(box.x - 11, box.y - 10, 22, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Subtle height indicator rail
+        line3([-bw - 0.1, -bw - 0.1, zBed], [-bw - 0.1, -bw - 0.1, zBed + maxPrintH], 'rgba(255,255,255,0.12)', 1, w, h, s);
+        line3([-bw - 0.14, -bw - 0.1, curZ], [-bw - 0.06, -bw - 0.1, curZ], filamentColor, 2, w, h, s);
+
+        requestAnimationFrame(drawPrinter);
+      }
+
+      requestAnimationFrame(drawPrinter);
+
+      // Orbit interactions
+      canvas.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        canvas.setPointerCapture(e.pointerId);
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        yaw += dx * 0.008;
+        pitch = Math.max(0.14, Math.min(1.22, pitch + dy * 0.006));
+      });
+
+      canvas.addEventListener('pointerup', () => { dragging = false; });
+      canvas.addEventListener('pointercancel', () => { dragging = false; });
+
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        zoom = Math.max(0.65, Math.min(1.65, zoom - e.deltaY * 0.0008));
+      }, { passive: false });
+
+      // Controls
+      playBtn.addEventListener('click', () => {
+        playing = !playing;
+        playBtn.textContent = playing ? 'Pause' : 'Play';
+        playBtn.classList.toggle('active', playing);
+      });
+
+      wireBtn.addEventListener('click', () => {
+        wireframe = !wireframe;
+        wireBtn.classList.toggle('active', wireframe);
+      });
+
+      resetBtn.addEventListener('click', () => {
+        yaw = -0.62;
+        pitch = 0.42;
+        zoom = 1.0;
+      });
+
+      scrub.addEventListener('input', () => {
+        playing = false;
+        playBtn.textContent = 'Play';
+        playBtn.classList.remove('active');
+        progress = Math.max(0.02, Number(scrub.value) / 100);
+      });
+
+      document.querySelectorAll('.swatch').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.swatch').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          filamentColor = btn.dataset.color;
+          document.documentElement.style.setProperty('--accent', filamentColor);
+        });
+      });
+
+      copyCmdBtn.addEventListener('click', async () => {
+        const text = 'docker run -d --name roamforge-server -p 8088:8088 ghcr.io/grimmdev/roamforge-server:latest';
+        try {
+          await navigator.clipboard.writeText(text);
+          copyCmdBtn.textContent = 'Copied';
+          setTimeout(() => (copyCmdBtn.textContent = 'Copy'), 1500);
+        } catch {
+          copyCmdBtn.textContent = 'Copy failed';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
