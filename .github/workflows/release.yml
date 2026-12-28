@@ -34,7 +34,7 @@ jobs:
       - run: flutter test
 
   server-docker:
-    name: Build & Push Slice Server Image (GHCR)
+    name: Build & Push RoamForge Server Image (GHCR)
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: test
     runs-on: ubuntu-latest
@@ -55,7 +55,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ steps.owner.outputs.value }}/roamforge-slice-server
+          images: ghcr.io/${{ steps.owner.outputs.value }}/roamforge-server
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}

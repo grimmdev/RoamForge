@@ -1,4 +1,4 @@
-# RoamForge Slice Server
+# RoamForge Server
 
 Lightweight headless **OrcaSlicer** HTTP API (`POST /slice`, `GET /health`) so **RoamForge** on **Android, Windows, and Linux** all get exact, print-safe OrcaSlicer G-code (walls, gyroid/cubic infill, tree supports, brim, temps, speeds) with zero on-device bloat.
 
