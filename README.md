@@ -11,6 +11,24 @@
 
 RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, Linux, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
 
+## Screenshots
+
+| Home | Control |
+| :---: | :---: |
+| ![Home dashboard](docs/screenshots/home.png) | ![Printer controls](docs/screenshots/control.png) |
+
+| Slice Workspace | Manage (Printers & Inventory) |
+| :---: | :---: |
+| ![Slice workspace](docs/screenshots/slice.png) | ![Manage printers](docs/screenshots/manage.png) |
+
+| Filament Inventory | Settings |
+| :---: | :---: |
+| ![Filament inventory](docs/screenshots/inventory.png) | ![Settings screen](docs/screenshots/settings.png) |
+
+<p align="center">
+  <img src="docs/screenshots/mobile_home.png" alt="Mobile Home layout" width="300" />
+</p>
+
 ## What It Does
 
 - **Manage multiple printers:** Save as many printers as you have, give each one its own icon and color, and switch between them directly from the Home header.
