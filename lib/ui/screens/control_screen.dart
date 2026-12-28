@@ -276,56 +276,6 @@ class _ControlScreenState extends State<ControlScreen> {
       ),
     );
 
-    final slotsCard = t.slots.isNotEmpty
-        ? Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    driver?.supportsMacros == true
-                        ? 'Multi-Material / AFC Lanes'
-                        : 'Multi-Material Filament Slots',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Tap a lane to switch the active filament slot.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: t.slots.map((slot) {
-                      return ChoiceChip(
-                        avatar: Container(
-                          width: 16,
-                          height: 16,
-                          decoration: BoxDecoration(
-                            color: Color(slot.colorHex),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        label: Text('${slot.label} • ${slot.material}'),
-                        selected: slot.active,
-                        onSelected: connected
-                            ? (_) => driver?.selectFilamentSlot(slot.index)
-                            : null,
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-            ),
-          )
-        : null;
-
     final macrosCard = driver?.supportsMacros == true
         ? Card(
             child: Padding(
@@ -581,10 +531,6 @@ class _ControlScreenState extends State<ControlScreen> {
                                 motionCard,
                                 const SizedBox(height: 16),
                                 fanCard,
-                                if (slotsCard != null) ...[
-                                  const SizedBox(height: 16),
-                                  slotsCard,
-                                ],
                                 if (macrosCard != null) ...[
                                   const SizedBox(height: 16),
                                   macrosCard,
@@ -616,10 +562,6 @@ class _ControlScreenState extends State<ControlScreen> {
                         fanCard,
                         const SizedBox(height: 16),
                         deckCard,
-                        if (slotsCard != null) ...[
-                          const SizedBox(height: 16),
-                          slotsCard,
-                        ],
                         if (macrosCard != null) ...[
                           const SizedBox(height: 16),
                           macrosCard,

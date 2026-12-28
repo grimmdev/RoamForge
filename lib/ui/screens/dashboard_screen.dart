@@ -5,6 +5,8 @@ import '../../core/app_state.dart';
 import '../../core/models/printer_models.dart';
 import '../../core/models/temp_preset.dart';
 import '../widgets/mjpeg_camera_view.dart';
+import '../widgets/temp_history_chart.dart';
+import 'settings_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   final ValueChanged<int> onNavigate;
@@ -53,6 +55,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       context,
                       title: 'Nozzle Temperature',
                       current: t.nozzleTarget,
+                      isBed: false,
                       onSet: (v) => state.driver?.setNozzleTemp(v),
                     )
                 : null,
@@ -77,6 +80,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       context,
                       title: 'Bed Temperature',
                       current: t.bedTarget,
+                      isBed: true,
                       onSet: (v) => state.driver?.setBedTemp(v),
                     )
                 : null,
@@ -216,21 +220,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            Text(
-              t.filename.isEmpty ? 'No active job' : t.filename,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: t.filename.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (t.filename.isNotEmpty && t.jobThumbnailUrl != null) ...[
+                  RepaintBoundary(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.network(
+                        t.jobThumbnailUrl!,
+                        width: 68,
+                        height: 68,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) => Container(
+                          width: 68,
+                          height: 68,
+                          color: scheme.surfaceContainerHighest,
+                          child: Icon(
+                            Icons.view_in_ar_rounded,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-            ),
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: LinearProgressIndicator(
-                value: t.progress.clamp(0.0, 1.0),
-                minHeight: 10,
-                backgroundColor: scheme.surfaceContainerHighest,
-              ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t.filename.isEmpty ? 'No active job' : t.filename,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: t.filename.isEmpty
+                                  ? scheme.onSurfaceVariant
+                                  : scheme.onSurface,
+                            ),
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(
+                          value: t.progress.clamp(0.0, 1.0),
+                          minHeight: 10,
+                          backgroundColor: scheme.surfaceContainerHighest,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             Row(
@@ -261,8 +305,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Expanded(
                     child: FilledButton.tonalIcon(
                       onPressed: t.jobState == PrintJobState.printing
-                          ? () => state.driver?.pausePrint()
-                          : () => state.driver?.resumePrint(),
+                          ? () async {
+                              if (await _confirmAction(
+                                context,
+                                title: 'Pause print?',
+                                message: 'The printer will pause the active job.',
+                                confirmLabel: 'Pause',
+                              )) {
+                                await state.driver?.pausePrint();
+                              }
+                            }
+                          : () async {
+                              if (await _confirmAction(
+                                context,
+                                title: 'Resume print?',
+                                message: 'The printer will resume the paused job.',
+                                confirmLabel: 'Resume',
+                              )) {
+                                await state.driver?.resumePrint();
+                              }
+                            },
                       icon: Icon(t.jobState == PrintJobState.printing
                           ? Icons.pause_rounded
                           : Icons.play_arrow_rounded),
@@ -272,7 +334,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   const SizedBox(width: 10),
                   OutlinedButton.icon(
-                    onPressed: () => state.driver?.cancelPrint(),
+                    onPressed: () async {
+                      if (await _confirmAction(
+                        context,
+                        title: 'Cancel print?',
+                        message: 'This stops the active print job and cannot be undone.',
+                        confirmLabel: 'Cancel Print',
+                        destructive: true,
+                      )) {
+                        await state.driver?.cancelPrint();
+                      }
+                    },
                     icon: Icon(Icons.stop_rounded, color: scheme.error),
                     label: Text('Cancel', style: TextStyle(color: scheme.error)),
                   ),
@@ -323,6 +395,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         context,
                         title: 'Bed Temperature',
                         current: t.bedTarget,
+                        isBed: true,
                         onSet: (v) => state.driver?.setBedTemp(v),
                       )
                   : null,
@@ -364,8 +437,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   const Spacer(),
                   TextButton(
-                    onPressed: () => onNavigate(1),
-                    child: const Text('Manage'),
+                    onPressed: () => onNavigate(3),
+                    child: const Text('Inventory'),
                   ),
                 ],
               ),
@@ -376,47 +449,95 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Expanded(
                       child: Padding(
                         padding: EdgeInsets.only(right: slot == t.slots.last ? 0 : 8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                          decoration: BoxDecoration(
-                            color: slot.active
-                                ? scheme.secondaryContainer
-                                : scheme.surfaceContainer,
-                            borderRadius: BorderRadius.circular(18),
-                            border: slot.active
-                                ? Border.all(color: scheme.primary, width: 1.5)
-                                : null,
-                          ),
-                          child: Column(
-                            children: [
-                              Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: Color(slot.colorHex),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: scheme.outlineVariant,
-                                    width: 1,
+                        child: Builder(
+                          builder: (ctx) {
+                            final linked = state.spoolForSlot(slot.index);
+                            final low = linked != null && linked.remainingGrams < 150;
+                            return Material(
+                              color: slot.active
+                                  ? scheme.secondaryContainer
+                                  : scheme.surfaceContainer,
+                              borderRadius: BorderRadius.circular(18),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: connected
+                                    ? () => state.driver?.selectFilamentSlot(slot.index)
+                                    : null,
+                                child: Container(
+                                  padding: const EdgeInsets.fromLTRB(6, 8, 6, 10),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: slot.active
+                                        ? Border.all(color: scheme.primary, width: 1.5)
+                                        : null,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Align(
+                                        alignment: Alignment.topRight,
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(12),
+                                          onTap: connected
+                                              ? () => _showSlotEditor(context, state, slot)
+                                              : null,
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(2),
+                                            child: Icon(
+                                              Icons.edit_outlined,
+                                              size: 14,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 24,
+                                        height: 24,
+                                        decoration: BoxDecoration(
+                                          color: Color(slot.colorHex),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: scheme.outlineVariant,
+                                            width: 1,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        slot.label,
+                                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      Text(
+                                        slot.material,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                              fontSize: 11,
+                                            ),
+                                      ),
+                                      if (linked != null) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${linked.remainingGrams.round()}g',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                                fontSize: 10,
+                                                color: low
+                                                    ? scheme.error
+                                                    : scheme.primary,
+                                              ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 6),
-                              Text(
-                                slot.label,
-                                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                              ),
-                              Text(
-                                slot.material,
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
-                                      fontSize: 11,
-                                    ),
-                              ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -425,6 +546,86 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           )
         : null;
+
+    final historyCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.history_rounded, size: 18),
+                const SizedBox(width: 8),
+                Text(
+                  'Recent Prints',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const Spacer(),
+                if (state.printHistory.isNotEmpty)
+                  TextButton(
+                    onPressed: () => _showHistoryDialog(context, state),
+                    child: Text('All (${state.printHistory.length})'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            if (state.printHistory.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  connected
+                      ? 'No completed prints recorded yet.'
+                      : 'Connect to load print history.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              )
+            else
+              for (final entry in state.printHistory.take(3))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Icon(
+                        entry.outcome == 'complete'
+                            ? Icons.check_circle_outline_rounded
+                            : entry.outcome == 'cancelled'
+                                ? Icons.cancel_outlined
+                                : Icons.error_outline_rounded,
+                        size: 16,
+                        color: entry.outcome == 'complete'
+                            ? scheme.primary
+                            : entry.outcome == 'cancelled'
+                                ? scheme.tertiary
+                                : scheme.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          entry.filename,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _formatDuration(entry.durationSeconds),
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
 
     return CustomScrollView(
       slivers: [
@@ -460,8 +661,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 onPressed: () => onNavigate(3),
                 icon: const Icon(Icons.add_circle_outline_rounded),
               ),
-              const SizedBox(width: 4),
             ],
+            IconButton(
+              tooltip: 'Settings',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SettingsScreen(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.settings_outlined),
+            ),
+            const SizedBox(width: 4),
           ],
         ),
         SliverPadding(
@@ -674,6 +886,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
                                     printJobCard,
+                                    const SizedBox(height: 14),
+                                    historyCard,
                                     if (slotsPreviewSection != null) ...[
                                       const SizedBox(height: 14),
                                       slotsPreviewSection,
@@ -692,6 +906,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             presetsCard,
                             const SizedBox(height: 14),
                             printJobCard,
+                            const SizedBox(height: 14),
+                            historyCard,
                             const SizedBox(height: 14),
                             quickActionsSection,
                             if (slotsPreviewSection != null) ...[
@@ -720,39 +936,162 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return '${m}m ${s}s';
   }
 
+  Future<bool> _confirmAction(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required String confirmLabel,
+    bool destructive = false,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Going'),
+          ),
+          FilledButton(
+            style: destructive
+                ? FilledButton.styleFrom(
+                    backgroundColor: Theme.of(ctx).colorScheme.error,
+                    foregroundColor: Theme.of(ctx).colorScheme.onError,
+                  )
+                : null,
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  Future<void> _showHistoryDialog(BuildContext context, AppState state) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Print History'),
+        content: SizedBox(
+          width: 420,
+          child: state.printHistory.isEmpty
+              ? const Text('No observed prints yet.')
+              : ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 380),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: state.printHistory.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (itemCtx, i) {
+                      final entry = state.printHistory[i];
+                      final scheme = Theme.of(itemCtx).colorScheme;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          entry.outcome == 'complete'
+                              ? Icons.check_circle_outline_rounded
+                              : entry.outcome == 'cancelled'
+                                  ? Icons.cancel_outlined
+                                  : Icons.error_outline_rounded,
+                          color: entry.outcome == 'complete'
+                              ? scheme.primary
+                              : entry.outcome == 'cancelled'
+                                  ? scheme.tertiary
+                                  : scheme.error,
+                        ),
+                        title: Text(
+                          entry.filename,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${entry.printerName} • ${_formatDuration(entry.durationSeconds)}',
+                        ),
+                      );
+                    },
+                  ),
+                ),
+        ),
+        actions: [
+          if (state.printHistory.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                state.clearPrintHistory();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Clear'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showTempDialog(
     BuildContext context, {
     required String title,
     required double current,
+    bool isBed = false,
     required ValueChanged<double> onSet,
   }) async {
     final controller = TextEditingController(text: current > 0 ? current.round().toString() : '');
     final value = await showDialog<double>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          autofocus: true,
-          decoration: const InputDecoration(
-            suffixText: '°C',
-            hintText: 'Target temperature',
+      builder: (ctx) {
+        final live = ctx.watch<AppState>();
+        final t = live.telemetry;
+        final accent = _colorForTemperature(
+          isBed ? t.bedTemp : t.nozzleTemp,
+          isBed: isBed,
+          connected: t.connection == ConnectionStateStatus.connected,
+          scheme: Theme.of(ctx).colorScheme,
+        );
+        return AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TempHistoryChart(
+                  samples: live.tempHistory,
+                  isBed: isBed,
+                  accent: accent,
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: controller,
+                  keyboardType: TextInputType.number,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    suffixText: '°C',
+                    hintText: 'Target temperature',
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final parsed = double.tryParse(controller.text.trim());
-              if (parsed != null && parsed >= 0) {
-                Navigator.pop(ctx, parsed);
-              }
-            },
-            child: const Text('Set'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final parsed = double.tryParse(controller.text.trim());
+                if (parsed != null && parsed >= 0) {
+                  Navigator.pop(ctx, parsed);
+                }
+              },
+              child: const Text('Set'),
+            ),
+          ],
+        );
+      },
     );
     if (value != null) onSet(value);
   }
@@ -833,6 +1172,209 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (mounted) {
         setState(() => _selectedPresetId = saved.id);
       }
+    }
+  }
+
+  static const _slotMaterials = <String>[
+    'PLA',
+    'PLA+',
+    'PLA-CF',
+    'PETG',
+    'PETG-CF',
+    'ABS',
+    'ASA',
+    'TPU',
+    'SILK',
+    'PA',
+    'PC',
+    'Support',
+  ];
+
+  static const _slotColors = <Color>[
+    Color(0xFF1E1E1E),
+    Color(0xFFFFFFFF),
+    Color(0xFF9E9E9E),
+    Color(0xFFE53935),
+    Color(0xFFFB8C00),
+    Color(0xFFFDD835),
+    Color(0xFF43A047),
+    Color(0xFF00ACC1),
+    Color(0xFF1E88E5),
+    Color(0xFF8E24AA),
+    Color(0xFFD81B60),
+    Color(0xFF6D4C41),
+  ];
+
+  Future<void> _showSlotEditor(
+    BuildContext context,
+    AppState state,
+    FilamentSlot slot,
+  ) async {
+    var selectedMaterial = _slotMaterials.contains(slot.material)
+        ? slot.material
+        : _slotMaterials.first;
+    var selectedColor = slot.colorHex;
+    final hexCtrl = TextEditingController(
+      text: '#${(selectedColor & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+    );
+    String? linkedSpoolId = state.spoolForSlot(slot.index)?.id;
+
+    final saved = await showDialog<
+        ({String material, int colorHex, String? spoolId})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Edit ${slot.label}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: selectedMaterial,
+                  decoration: const InputDecoration(labelText: 'Material'),
+                  items: _slotMaterials
+                      .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => selectedMaterial = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String?>(
+                  initialValue: state.spools.any((s) => s.id == linkedSpoolId)
+                      ? linkedSpoolId
+                      : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Linked Inventory Spool',
+                    helperText: 'Optional, used for filament stock tracking',
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('None'),
+                    ),
+                    ...state.spools.map(
+                      (s) => DropdownMenuItem<String?>(
+                        value: s.id,
+                        child: Text(
+                          '${s.name} (${s.remainingGrams.round()}g)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) => setDialogState(() => linkedSpoolId = v),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Filament Color',
+                  style: Theme.of(ctx).textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _slotColors.map((c) {
+                    final cVal = c.toARGB32();
+                    final isSelected = selectedColor == cVal;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => setDialogState(() {
+                        selectedColor = cVal;
+                        hexCtrl.text =
+                            '#${(cVal & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+                      }),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isSelected
+                                ? Theme.of(ctx).colorScheme.primary
+                                : Theme.of(ctx).colorScheme.outlineVariant,
+                            width: isSelected ? 3 : 1,
+                          ),
+                        ),
+                        child: isSelected
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 16,
+                                color: c.computeLuminance() > 0.5
+                                    ? Colors.black
+                                    : Colors.white,
+                              )
+                            : null,
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: hexCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Custom Hex Color',
+                    hintText: '#RRGGBB',
+                    prefixIcon: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: Color(selectedColor),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Theme.of(ctx).colorScheme.outlineVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  onChanged: (v) {
+                    final clean = v.replaceAll('#', '').trim();
+                    if (clean.length == 6) {
+                      final parsed = int.tryParse('FF$clean', radix: 16);
+                      if (parsed != null) {
+                        setDialogState(() => selectedColor = parsed);
+                      }
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                ctx,
+                (
+                  material: selectedMaterial,
+                  colorHex: selectedColor,
+                  spoolId: linkedSpoolId,
+                ),
+              ),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved != null) {
+      await state.driver?.updateFilamentSlot(
+        slotIndex: slot.index,
+        material: saved.material,
+        colorHex: saved.colorHex,
+      );
+      await state.linkSpoolToSlot(slot.index, saved.spoolId);
     }
   }
 }

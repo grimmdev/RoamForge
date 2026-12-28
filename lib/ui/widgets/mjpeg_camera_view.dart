@@ -306,10 +306,12 @@ class _MjpegCameraViewState extends State<MjpegCameraView> {
                   cursor: _isInteractive
                       ? SystemMouseCursors.click
                       : MouseCursor.defer,
-                  child: Image.memory(
-                    _frame!,
-                    fit: _isInteractive ? BoxFit.contain : BoxFit.cover,
-                    gaplessPlayback: true,
+                  child: RepaintBoundary(
+                    child: Image.memory(
+                      _frame!,
+                      fit: _isInteractive ? BoxFit.contain : BoxFit.cover,
+                      gaplessPlayback: true,
+                    ),
                   ),
                 ),
               )

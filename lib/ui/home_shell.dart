@@ -5,7 +5,7 @@ import '../core/app_updater.dart';
 import 'screens/control_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/files_slice_screen.dart';
-import 'screens/printers_settings_screen.dart';
+import 'screens/manage_screen.dart';
 import 'screens/settings_screen.dart';
 import 'widgets/mini_status_bar.dart';
 
@@ -80,14 +80,9 @@ class _HomeShellState extends State<HomeShell>
       label: 'Slice',
     ),
     NavigationDestination(
-      icon: Icon(Icons.router_outlined),
-      selectedIcon: Icon(Icons.router_rounded),
-      label: 'Printers',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.settings_outlined),
-      selectedIcon: Icon(Icons.settings_rounded),
-      label: 'Settings',
+      icon: Icon(Icons.widgets_outlined),
+      selectedIcon: Icon(Icons.widgets_rounded),
+      label: 'Manage',
     ),
   ];
 
@@ -108,14 +103,9 @@ class _HomeShellState extends State<HomeShell>
       label: Text('Slice'),
     ),
     NavigationRailDestination(
-      icon: Icon(Icons.router_outlined),
-      selectedIcon: Icon(Icons.router_rounded),
-      label: Text('Printers'),
-    ),
-    NavigationRailDestination(
-      icon: Icon(Icons.settings_outlined),
-      selectedIcon: Icon(Icons.settings_rounded),
-      label: Text('Settings'),
+      icon: Icon(Icons.widgets_outlined),
+      selectedIcon: Icon(Icons.widgets_rounded),
+      label: Text('Manage'),
     ),
   ];
 
@@ -128,8 +118,7 @@ class _HomeShellState extends State<HomeShell>
       0 => DashboardScreen(onNavigate: _navigate),
       1 => const ControlScreen(),
       2 => const FilesSliceScreen(),
-      3 => const PrintersSettingsScreen(),
-      _ => const SettingsScreen(),
+      _ => const ManageScreen(),
     };
 
     final isWindows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
@@ -164,6 +153,25 @@ class _HomeShellState extends State<HomeShell>
                 ),
               ),
               destinations: _railDestinations,
+              trailing: Expanded(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: IconButton(
+                      tooltip: 'Settings',
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const SettingsScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.settings_outlined),
+                    ),
+                  ),
+                ),
+              ),
             ),
             const VerticalDivider(width: 1),
             Expanded(

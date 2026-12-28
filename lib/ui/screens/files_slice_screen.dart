@@ -12,6 +12,7 @@ import '../../profiles/flashforge_presets.dart';
 import '../../slicer/gcode_parser.dart';
 import '../../slicer/slicer_service.dart';
 import '../../slicer/stl_parser.dart';
+import '../widgets/animated_pill_tabs.dart';
 import '../widgets/build_plate_viewport.dart';
 
 enum _SliceTab { plate, files }
@@ -55,7 +56,7 @@ class FilesSliceScreen extends StatefulWidget {
 
 class _FilesSliceScreenState extends State<FilesSliceScreen> {
   _SliceTab _tab = _SliceTab.plate;
-  bool _showSettings = false;
+  bool _advancedSettings = false;
 
   StlMesh? _mesh;
   Uint8List? _meshBytes;
@@ -75,6 +76,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
 
   final _remoteUrlCtrl = TextEditingController();
   bool _urlSeeded = false;
+  DateTime? _lastFilesRefresh;
 
   @override
   void dispose() {
@@ -297,17 +299,6 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                   icon: const Icon(Icons.route_rounded, size: 18),
                   label: const Text('Preview G-Code'),
                 ),
-                FilterChip(
-                  avatar: Icon(
-                    _showSettings
-                        ? Icons.expand_less_rounded
-                        : Icons.tune_rounded,
-                    size: 18,
-                  ),
-                  label: Text(_showSettings ? 'Hide Settings' : 'Slice Settings'),
-                  selected: _showSettings,
-                  onSelected: (v) => setState(() => _showSettings = v),
-                ),
                 if (_mesh != null && _toolpath == null)
                   FilterChip(
                     avatar: const Icon(Icons.grid_4x4_rounded, size: 16),
@@ -324,49 +315,6 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                   ),
               ],
             ),
-            if (!_showSettings) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text('${state.sliceLayerHeight.toStringAsFixed(2)} mm'),
-                    onPressed: () => setState(() => _showSettings = true),
-                  ),
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      '${state.sliceInfillPercent}% ${_infillPatternLabels[state.sliceInfillPattern] ?? state.sliceInfillPattern}',
-                    ),
-                    onPressed: () => setState(() => _showSettings = true),
-                  ),
-                  FilterChip(
-                    visualDensity: VisualDensity.compact,
-                    label: const Text('Supports'),
-                    selected: state.sliceSupports,
-                    onSelected: state.setSliceSupports,
-                  ),
-                  FilterChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      state.sliceBrimType == 'no_brim'
-                          ? 'Brim'
-                          : (_brimTypeLabels[state.sliceBrimType] ?? 'Brim'),
-                    ),
-                    selected: state.sliceBrimType != 'no_brim',
-                    onSelected: (v) =>
-                        state.setSliceBrimType(v ? 'outer_only' : 'no_brim'),
-                  ),
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text('${state.sliceNozzleTemp}°/${state.sliceBedTemp}°'),
-                    onPressed: () => setState(() => _showSettings = true),
-                  ),
-                ],
-              ),
-            ],
           ],
         ),
       ),
@@ -423,6 +371,37 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                                   visualDensity: VisualDensity.compact,
                                   avatar: const Icon(Icons.schedule_rounded, size: 14),
                                   label: Text(_toolpath!.estimatedPrintTime!),
+                                ),
+                              if (state.spools.isNotEmpty)
+                                Builder(
+                                  builder: (ctx) {
+                                    final activeSlot = state.telemetry.slots
+                                        .where((s) => s.active)
+                                        .firstOrNull;
+                                    final spool = (activeSlot != null
+                                            ? state.spoolForSlot(activeSlot.index)
+                                            : null) ??
+                                        state.spools.first;
+                                    final needed = _toolpath!.displayGrams;
+                                    final enough = spool.remainingGrams >= needed;
+                                    return Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: Icon(
+                                        enough
+                                            ? Icons.check_circle_outline_rounded
+                                            : Icons.warning_amber_rounded,
+                                        size: 14,
+                                        color: enough
+                                            ? scheme.primary
+                                            : scheme.error,
+                                      ),
+                                      label: Text(
+                                        enough
+                                            ? '${spool.name}: OK'
+                                            : '${spool.name}: low (${spool.remainingGrams.round()}g left)',
+                                      ),
+                                    );
+                                  },
                                 ),
                             ],
                           ),
@@ -989,66 +968,25 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                           const Text('No files loaded yet.'),
                           const SizedBox(height: 10),
                           FilledButton.tonalIcon(
-                            onPressed: () => state.refreshFiles(),
+                            onPressed: () {
+                              _lastFilesRefresh = DateTime.now();
+                              state.refreshFiles();
+                            },
                             icon: const Icon(Icons.refresh_rounded),
                             label: const Text('Load Files'),
                           ),
                         ],
                       ),
                     ),
-                  )
-                else
-                  ...state.files.map(
-                    (file) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Card(
-                        key: ValueKey('${file.name}:${file.sizeBytes}'),
-                        child: ListTile(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          leading: Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              color: scheme.secondaryContainer,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Icon(
-                              Icons.description_rounded,
-                              color: scheme.onSecondaryContainer,
-                            ),
-                          ),
-                          title: Text(
-                            file.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(file.formattedSize),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton.filledTonal(
-                                tooltip: 'Start print',
-                                onPressed: () => state.driver?.startPrint(file.name),
-                                icon: const Icon(Icons.play_arrow_rounded),
-                              ),
-                              IconButton(
-                                tooltip: 'Delete file',
-                                onPressed: () async {
-                                  await state.driver?.deleteFile(file.name);
-                                  await state.refreshFiles();
-                                },
-                                icon: const Icon(Icons.delete_outline_rounded),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
                   ),
     ];
+
+    final showLazyFiles =
+        _tab == _SliceTab.files &&
+        connected &&
+        !(state.loadingFiles && state.files.isEmpty) &&
+        state.filesError == null &&
+        state.files.isNotEmpty;
 
     return CustomScrollView(
       slivers: [
@@ -1070,7 +1008,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
           ],
         ),
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+          padding: EdgeInsets.fromLTRB(16, 4, 16, showLazyFiles ? 0 : 100),
           sliver: SliverToBoxAdapter(
             child: Center(
               child: ConstrainedBox(
@@ -1081,35 +1019,25 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     // Unified Workspace Switcher (Plate + collapsible Settings, or Files)
-                    Align(
-                      alignment: Alignment.center,
-                      child: SegmentedButton<_SliceTab>(
-                        style: const ButtonStyle(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        segments: const [
-                          ButtonSegment(
-                            value: _SliceTab.plate,
-                            icon: Icon(Icons.view_in_ar_rounded, size: 18),
-                            label: Text('Plate'),
-                          ),
-                          ButtonSegment(
-                            value: _SliceTab.files,
-                            icon: Icon(Icons.folder_outlined, size: 18),
-                            label: Text('Files'),
-                          ),
-                        ],
-                        selected: {_tab},
-                        onSelectionChanged: (sel) {
-                          final next = sel.first;
-                          setState(() => _tab = next);
-                          if (next == _SliceTab.files &&
-                              connected &&
-                              !state.loadingFiles) {
+                    AnimatedPillTabs(
+                      labels: const ['Plate', 'Files'],
+                      selectedIndex: _tab == _SliceTab.plate ? 0 : 1,
+                      onChanged: (i) {
+                        final next =
+                            i == 0 ? _SliceTab.plate : _SliceTab.files;
+                        setState(() => _tab = next);
+                        if (next == _SliceTab.files &&
+                            connected &&
+                            !state.loadingFiles) {
+                          final now = DateTime.now();
+                          final stale = _lastFilesRefresh == null ||
+                              now.difference(_lastFilesRefresh!).inSeconds >= 15;
+                          if (state.files.isEmpty || stale) {
+                            _lastFilesRefresh = now;
                             state.refreshFiles();
                           }
-                        },
-                      ),
+                        }
+                      },
                     ),
                     const SizedBox(height: 12),
                     if (_tab == _SliceTab.files)
@@ -1118,8 +1046,192 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                       viewport,
                       const SizedBox(height: 12),
                       topActionBar,
-                      if (_showSettings) ...[
+                      const SizedBox(height: 12),
+                      AnimatedPillTabs(
+                          labels: const ['Simple', 'Advanced'],
+                          selectedIndex: _advancedSettings ? 1 : 0,
+                          height: 40,
+                          maxWidth: 320,
+                          onChanged: (i) =>
+                              setState(() => _advancedSettings = i == 1),
+                        ),
                         const SizedBox(height: 12),
+                        if (!_advancedSettings)
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(18),
+                              child: LayoutBuilder(
+                                builder: (ctx, c) {
+                                  final wide = c.maxWidth >= 680;
+                                  final left = Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      _SliderRow(
+                                        label: 'Layer Height',
+                                        valueLabel:
+                                            '${state.sliceLayerHeight.toStringAsFixed(2)} mm',
+                                        min: 0.08,
+                                        max: 0.32,
+                                        divisions: 6,
+                                        value: state.sliceLayerHeight
+                                            .clamp(0.08, 0.32),
+                                        onChanged: state.setSliceLayerHeight,
+                                      ),
+                                      _SliderRow(
+                                        label: 'Infill Density',
+                                        valueLabel:
+                                            '${state.sliceInfillPercent}%',
+                                        min: 0,
+                                        max: 100,
+                                        divisions: 20,
+                                        value: state.sliceInfillPercent
+                                            .toDouble()
+                                            .clamp(0, 100),
+                                        onChanged: (v) => state
+                                            .setSliceInfillPercent(v.round()),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      DropdownButtonFormField<String>(
+                                        initialValue: state.sliceInfillPattern,
+                                        decoration: const InputDecoration(
+                                            labelText: 'Infill Pattern'),
+                                        items: _infillPatternLabels.entries
+                                            .map((e) => DropdownMenuItem(
+                                                value: e.key,
+                                                child: Text(e.value)))
+                                            .toList(),
+                                        onChanged: (v) {
+                                          if (v != null) {
+                                            state.setSliceInfillPattern(v);
+                                          }
+                                        },
+                                      ),
+                                      const SizedBox(height: 10),
+                                      DropdownButtonFormField<String>(
+                                        initialValue: state.sliceBrimType,
+                                        decoration: const InputDecoration(
+                                            labelText: 'Brim'),
+                                        items: _brimTypeLabels.entries
+                                            .map((e) => DropdownMenuItem(
+                                                value: e.key,
+                                                child: Text(e.value)))
+                                            .toList(),
+                                        onChanged: (v) {
+                                          if (v != null) {
+                                            state.setSliceBrimType(v);
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  );
+                                  final right = Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      SwitchListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        title: const Text('Enable Supports'),
+                                        value: state.sliceSupports,
+                                        onChanged: state.setSliceSupports,
+                                      ),
+                                      if (state.sliceSupports) ...[
+                                        DropdownButtonFormField<String>(
+                                          initialValue: state.sliceSupportType,
+                                          decoration: const InputDecoration(
+                                              labelText: 'Support Type'),
+                                          items: _supportTypeLabels.entries
+                                              .map((e) => DropdownMenuItem(
+                                                  value: e.key,
+                                                  child: Text(e.value)))
+                                              .toList(),
+                                          onChanged: (v) {
+                                            if (v != null) {
+                                              state.setSliceSupportType(v);
+                                            }
+                                          },
+                                        ),
+                                        const SizedBox(height: 8),
+                                      ],
+                                      _SliderRow(
+                                        label: 'Nozzle Temp',
+                                        valueLabel: '${state.sliceNozzleTemp}°C',
+                                        min: 160,
+                                        max: 300,
+                                        divisions: 28,
+                                        value: state.sliceNozzleTemp
+                                            .toDouble()
+                                            .clamp(160, 300),
+                                        onChanged: (v) => state
+                                            .setSliceNozzleTemp(v.round()),
+                                      ),
+                                      _SliderRow(
+                                        label: 'Bed Temp',
+                                        valueLabel: '${state.sliceBedTemp}°C',
+                                        min: 0,
+                                        max: 120,
+                                        divisions: 24,
+                                        value: state.sliceBedTemp
+                                            .toDouble()
+                                            .clamp(0, 120),
+                                        onChanged: (v) =>
+                                            state.setSliceBedTemp(v.round()),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      DropdownButtonFormField<int>(
+                                        initialValue: selectedFilament,
+                                        decoration: const InputDecoration(
+                                            labelText: 'Filament Preset'),
+                                        items: [
+                                          for (var i = 0;
+                                              i <
+                                                  FlashForgePresets
+                                                      .filaments.length;
+                                              i++)
+                                            DropdownMenuItem(
+                                              value: i,
+                                              child: Text(FlashForgePresets
+                                                  .filaments[i].name),
+                                            ),
+                                        ],
+                                        onChanged: (v) {
+                                          if (v != null) {
+                                            state.setSliceFilamentIndex(v);
+                                            final f =
+                                                FlashForgePresets.filaments[v];
+                                            state.setSliceNozzleTemp(
+                                                f.nozzleTemp);
+                                            state.setSliceBedTemp(f.bedTemp);
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  );
+                                  if (wide) {
+                                    return Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(child: left),
+                                        const SizedBox(width: 20),
+                                        Expanded(child: right),
+                                      ],
+                                    );
+                                  }
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      left,
+                                      const SizedBox(height: 12),
+                                      right,
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          )
+                        else
                         LayoutBuilder(
                           builder: (ctx, constraints) {
                             final cards = settingsChildren
@@ -1167,7 +1279,6 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             );
                           },
                         ),
-                      ],
                       const SizedBox(height: 14),
                       ...plateChildren,
                     ],
@@ -1177,6 +1288,101 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
             ),
           ),
         ),
+        if (showLazyFiles)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+            sliver: SliverList.builder(
+              itemCount: state.files.length,
+              itemBuilder: (ctx, index) {
+                final file = state.files[index];
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1000),
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        key: ValueKey('${file.name}:${file.sizeBytes}'),
+                        child: ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          leading: file.thumbnailUrl != null
+                              ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.network(
+                                    file.thumbnailUrl!,
+                                    width: 44,
+                                    height: 44,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => Container(
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                        color: scheme.secondaryContainer,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Icon(
+                                        Icons.description_rounded,
+                                        color: scheme.onSecondaryContainer,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    color: scheme.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Icon(
+                                    Icons.description_rounded,
+                                    color: scheme.onSecondaryContainer,
+                                  ),
+                                ),
+                          title: Text(
+                            file.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            [
+                              file.formattedSize,
+                              if (file.formattedDuration != null)
+                                file.formattedDuration!,
+                              if (file.filamentGrams != null &&
+                                  file.filamentGrams! > 0)
+                                '${file.filamentGrams!.toStringAsFixed(0)}g',
+                            ].join(' • '),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton.filledTonal(
+                                tooltip: 'Start print',
+                                onPressed: () =>
+                                    state.driver?.startPrint(file.name),
+                                icon: const Icon(Icons.play_arrow_rounded),
+                              ),
+                              IconButton(
+                                tooltip: 'Delete file',
+                                onPressed: () async {
+                                  await state.driver?.deleteFile(file.name);
+                                  await state.refreshFiles();
+                                },
+                                icon: const Icon(Icons.delete_outline_rounded),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
       ],
     );
   }

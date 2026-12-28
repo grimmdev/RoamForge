@@ -47,6 +47,11 @@ abstract class PrinterDriver {
   Future<void> uploadFile(String filename, Uint8List bytes, {bool startAfterUpload = false});
 
   Future<void> selectFilamentSlot(int slotIndex);
+  Future<void> updateFilamentSlot({
+    required int slotIndex,
+    String? material,
+    int? colorHex,
+  });
 
   void dispose();
 }

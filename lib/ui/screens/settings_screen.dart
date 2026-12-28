@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/app_updater.dart';
 import '../../core/dependency_manager.dart';
+import '../../core/notifications/alert_dispatcher.dart';
 import '../../mcp/mcp_server.dart';
 import '../../theme/roamforge_theme.dart';
 import 'bootstrap_screen.dart';
@@ -186,6 +187,54 @@ class SettingsScreen extends StatelessWidget {
                 deps.checkAll();
               },
             ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                secondary: const Icon(Icons.notifications_outlined),
+                title: const Text(
+                  'Print Notifications',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Alert when prints finish, pause, cancel, or hit an error',
+                ),
+                value: state.notificationsEnabled,
+                onChanged: state.setNotificationsEnabled,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                leading: const Icon(Icons.webhook_rounded),
+                title: const Text(
+                  'Webhook & Email Alerts',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  [
+                    if (state.webhookUrl.isNotEmpty) 'Webhook configured',
+                    if (state.emailEnabled && state.emailTo.isNotEmpty)
+                      'Email: ${state.emailTo}',
+                  ].join(' • ').isEmpty
+                      ? 'Optional Discord, Slack, ntfy, or SMTP email alerts'
+                      : [
+                          if (state.webhookUrl.isNotEmpty) 'Webhook configured',
+                          if (state.emailEnabled && state.emailTo.isNotEmpty)
+                            'Email: ${state.emailTo}',
+                        ].join(' • '),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _showAlertsDialog(context, state),
+              ),
+            ],
           ),
         ),
       ],
@@ -377,7 +426,8 @@ class SettingsScreen extends StatelessWidget {
       ],
     );
 
-    return CustomScrollView(
+    return Scaffold(
+      body: CustomScrollView(
       slivers: [
         const SliverAppBar(
           floating: true,
@@ -445,6 +495,175 @@ class SettingsScreen extends StatelessWidget {
           ),
         ),
       ],
+      ),
+    );
+  }
+
+  Future<void> _showAlertsDialog(BuildContext context, AppState state) async {
+    final webhookCtrl = TextEditingController(text: state.webhookUrl);
+    final hostCtrl = TextEditingController(text: state.smtpHost);
+    final portCtrl = TextEditingController(text: state.smtpPort.toString());
+    final userCtrl = TextEditingController(text: state.smtpUser);
+    final passCtrl = TextEditingController(text: state.smtpPass);
+    final toCtrl = TextEditingController(text: state.emailTo);
+    var emailEnabled = state.emailEnabled;
+    String? feedback;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Webhook & Email Alerts'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: webhookCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Webhook URL',
+                      hintText: 'Discord, Slack, ntfy, or JSON endpoint',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final url = webhookCtrl.text.trim();
+                      if (url.isEmpty) return;
+                      try {
+                        await AlertDispatcher.sendWebhook(
+                          url: url,
+                          title: 'Test alert',
+                          body: 'RoamForge webhook notifications are working.',
+                          event: 'test',
+                        );
+                        setDialogState(() => feedback = 'Webhook test sent.');
+                      } catch (e) {
+                        setDialogState(() => feedback = 'Webhook failed: $e');
+                      }
+                    },
+                    icon: const Icon(Icons.send_rounded, size: 16),
+                    label: const Text('Test Webhook'),
+                  ),
+                  const Divider(height: 24),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Email Alerts'),
+                    subtitle: kIsWeb
+                        ? const Text('Direct SMTP is unavailable in browsers')
+                        : const Text('Send status emails via SMTP'),
+                    value: emailEnabled,
+                    onChanged: kIsWeb
+                        ? null
+                        : (v) => setDialogState(() => emailEnabled = v),
+                  ),
+                  if (emailEnabled && !kIsWeb) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: hostCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'SMTP Host',
+                              hintText: 'smtp.example.com',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: portCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Port',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: userCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'SMTP Username',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'SMTP Password',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: toCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Send Alerts To',
+                        hintText: 'you@example.com',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          await AlertDispatcher.sendEmail(
+                            host: hostCtrl.text,
+                            port: int.tryParse(portCtrl.text.trim()) ?? 465,
+                            username: userCtrl.text,
+                            password: passCtrl.text,
+                            toAddress: toCtrl.text,
+                            title: 'Test alert',
+                            body: 'RoamForge email alerts are working.',
+                          );
+                          setDialogState(() => feedback = 'Test email sent.');
+                        } catch (e) {
+                          setDialogState(() => feedback = 'Email failed: $e');
+                        }
+                      },
+                      icon: const Icon(Icons.email_outlined, size: 16),
+                      label: const Text('Test Email'),
+                    ),
+                  ],
+                  if (feedback != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      feedback!,
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await state.saveAlertSettings(
+                  webhookUrl: webhookCtrl.text,
+                  emailEnabled: emailEnabled,
+                  smtpHost: hostCtrl.text,
+                  smtpPort: int.tryParse(portCtrl.text.trim()) ?? 465,
+                  smtpUser: userCtrl.text,
+                  smtpPass: passCtrl.text,
+                  emailTo: toCtrl.text,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../core/app_state.dart';
+import '../core/models/filament_spool.dart';
 import '../core/models/gcode_script.dart';
 import '../core/models/temp_preset.dart';
 import '../slicer/slicer_service.dart';
@@ -208,6 +209,76 @@ const List<McpToolDef> kMcpTools = [
       'required': ['script'],
       'properties': {
         'script': {'type': 'string'},
+      },
+    },
+  ),
+  McpToolDef(
+    name: 'manage_spools',
+    label: 'Filament Inventory',
+    description:
+        'List, create/update, delete, or link local filament inventory spools to printer slots.',
+    inputSchema: {
+      'type': 'object',
+      'required': ['action'],
+      'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['list', 'upsert', 'delete', 'link'],
+        },
+        'id': {'type': 'string'},
+        'name': {'type': 'string'},
+        'brand': {'type': 'string'},
+        'material': {'type': 'string'},
+        'color_hex': {'type': 'string', 'description': 'Hex color like #161616'},
+        'total_grams': {'type': 'number'},
+        'remaining_grams': {'type': 'number'},
+        'cost_per_kg': {'type': 'number'},
+        'slot_index': {'type': 'integer', 'description': '0-based slot index (or null to unlink)'},
+      },
+    },
+  ),
+  McpToolDef(
+    name: 'manage_filament_slots',
+    label: 'Multi-Material Slots',
+    description:
+        'List live multi-material/IFS slots (with linked spool grams), switch active lane, or update slot material and color on the printer.',
+    inputSchema: {
+      'type': 'object',
+      'required': ['action'],
+      'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['list', 'select', 'update'],
+        },
+        'slot_index': {'type': 'integer', 'description': '0-based slot index'},
+        'material': {'type': 'string'},
+        'color_hex': {'type': 'string', 'description': 'Hex color like #FFFFFF'},
+      },
+    },
+  ),
+  McpToolDef(
+    name: 'get_print_history',
+    label: 'Print History',
+    description: 'List observed print job history or clear it.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['list', 'clear'],
+        },
+        'limit': {'type': 'integer'},
+      },
+    },
+  ),
+  McpToolDef(
+    name: 'get_temp_history',
+    label: 'Temperature History',
+    description: 'Return rolling 15-minute nozzle and bed temperature telemetry samples.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'minutes': {'type': 'number', 'description': 'Lookback window in minutes (max 15)'},
       },
     },
   ),
@@ -702,6 +773,169 @@ class RoamForgeMcpServer {
         await driver.sendGcode(script.trim());
         return [
           {'type': 'text', 'text': 'G-code sent.'},
+        ];
+
+      case 'manage_spools':
+        final action = args['action'] as String? ?? 'list';
+        switch (action) {
+          case 'list':
+            final items = appState.spools.map((s) => s.toJson()).toList();
+            return [
+              {'type': 'text', 'text': jsonEncode({'spools': items})},
+            ];
+          case 'upsert':
+            final id = (args['id'] as String?)?.trim().isNotEmpty == true
+                ? (args['id'] as String).trim()
+                : 'sp-${DateTime.now().millisecondsSinceEpoch}';
+            final existing = appState.spools.where((s) => s.id == id).firstOrNull;
+            final name = (args['name'] as String?)?.trim() ?? existing?.name ?? '';
+            if (name.isEmpty) throw ArgumentError('name is required');
+            final rawHex = (args['color_hex'] as String? ?? '')
+                .replaceAll('#', '')
+                .trim();
+            final parsedColor = rawHex.length == 6
+                ? int.tryParse('FF$rawHex', radix: 16)
+                : (rawHex.length == 8 ? int.tryParse(rawHex, radix: 16) : null);
+            final spool = FilamentSpool(
+              id: id,
+              name: name,
+              brand: (args['brand'] as String?)?.trim() ?? existing?.brand ?? '',
+              material:
+                  (args['material'] as String?)?.trim() ?? existing?.material ?? 'PLA',
+              colorHex: parsedColor ?? existing?.colorHex ?? 0xFF90A4AE,
+              totalGrams: (args['total_grams'] as num?)?.toDouble() ??
+                  existing?.totalGrams ??
+                  1000,
+              remainingGrams: (args['remaining_grams'] as num?)?.toDouble() ??
+                  existing?.remainingGrams ??
+                  1000,
+              costPerKg: (args['cost_per_kg'] as num?)?.toDouble() ??
+                  existing?.costPerKg ??
+                  0,
+              assignedSlotIndex: args.containsKey('slot_index')
+                  ? (args['slot_index'] as num?)?.toInt()
+                  : existing?.assignedSlotIndex,
+            );
+            await appState.upsertSpool(spool);
+            return [
+              {'type': 'text', 'text': jsonEncode(spool.toJson())},
+            ];
+          case 'delete':
+            final id = args['id'] as String? ?? '';
+            if (id.isEmpty) throw ArgumentError('id is required');
+            await appState.deleteSpool(id);
+            return [
+              {'type': 'text', 'text': 'Deleted spool $id'},
+            ];
+          case 'link':
+            final slotIdx = (args['slot_index'] as num?)?.toInt();
+            if (slotIdx == null) throw ArgumentError('slot_index is required');
+            final spoolId = (args['id'] as String?)?.trim();
+            await appState.linkSpoolToSlot(
+              slotIdx,
+              (spoolId != null && spoolId.isNotEmpty) ? spoolId : null,
+            );
+            return [
+              {
+                'type': 'text',
+                'text': spoolId != null && spoolId.isNotEmpty
+                    ? 'Linked spool $spoolId to slot ${slotIdx + 1}.'
+                    : 'Unlinked spool from slot ${slotIdx + 1}.',
+              },
+            ];
+          default:
+            throw ArgumentError('Invalid manage_spools action');
+        }
+
+      case 'manage_filament_slots':
+        final action = args['action'] as String? ?? 'list';
+        final t = appState.telemetry;
+        switch (action) {
+          case 'list':
+            final slots = t.slots.map((s) {
+              final linked = appState.spoolForSlot(s.index);
+              return {
+                'index': s.index,
+                'label': s.label,
+                'material': s.material,
+                'colorHex':
+                    '#${(s.colorHex & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                'active': s.active,
+                if (linked != null)
+                  'linkedSpool': {
+                    'id': linked.id,
+                    'name': linked.name,
+                    'remainingGrams': linked.remainingGrams,
+                    'totalGrams': linked.totalGrams,
+                  },
+              };
+            }).toList();
+            return [
+              {'type': 'text', 'text': jsonEncode({'slots': slots})},
+            ];
+          case 'select':
+            if (driver == null) throw StateError('No active printer.');
+            final slotIdx = (args['slot_index'] as num?)?.toInt();
+            if (slotIdx == null) throw ArgumentError('slot_index is required');
+            await driver.selectFilamentSlot(slotIdx);
+            return [
+              {'type': 'text', 'text': 'Switched to slot ${slotIdx + 1}.'},
+            ];
+          case 'update':
+            if (driver == null) throw StateError('No active printer.');
+            final slotIdx = (args['slot_index'] as num?)?.toInt();
+            if (slotIdx == null) throw ArgumentError('slot_index is required');
+            final mat = (args['material'] as String?)?.trim();
+            final rawHex = (args['color_hex'] as String? ?? '')
+                .replaceAll('#', '')
+                .trim();
+            final parsedColor = rawHex.length == 6
+                ? int.tryParse('FF$rawHex', radix: 16)
+                : (rawHex.length == 8 ? int.tryParse(rawHex, radix: 16) : null);
+            await driver.updateFilamentSlot(
+              slotIndex: slotIdx,
+              material: (mat != null && mat.isNotEmpty) ? mat : null,
+              colorHex: parsedColor,
+            );
+            return [
+              {'type': 'text', 'text': 'Updated slot ${slotIdx + 1}.'},
+            ];
+          default:
+            throw ArgumentError('Invalid manage_filament_slots action');
+        }
+
+      case 'get_print_history':
+        final action = args['action'] as String? ?? 'list';
+        if (action == 'clear') {
+          await appState.clearPrintHistory();
+          return [
+            {'type': 'text', 'text': 'Cleared print history.'},
+          ];
+        }
+        final limit = ((args['limit'] as num?)?.toInt() ?? 50).clamp(1, 200);
+        final items =
+            appState.printHistory.take(limit).map((e) => e.toJson()).toList();
+        return [
+          {'type': 'text', 'text': jsonEncode({'history': items})},
+        ];
+
+      case 'get_temp_history':
+        final mins =
+            ((args['minutes'] as num?)?.toDouble() ?? 15.0).clamp(0.5, 15.0);
+        final cutoff =
+            DateTime.now().subtract(Duration(seconds: (mins * 60).round()));
+        final samples = appState.tempHistory
+            .where((s) => !s.timestamp.isBefore(cutoff))
+            .map((s) => {
+                  'timestamp': s.timestamp.toIso8601String(),
+                  'nozzleTemp': s.nozzleTemp,
+                  'nozzleTarget': s.nozzleTarget,
+                  'bedTemp': s.bedTemp,
+                  'bedTarget': s.bedTarget,
+                })
+            .toList();
+        return [
+          {'type': 'text', 'text': jsonEncode({'samples': samples})},
         ];
 
       case 'emergency_stop':

@@ -256,6 +256,7 @@ class PrinterTelemetry {
   final int remoteScreenWidth;
   final int remoteScreenHeight;
   final String? remoteScreenName;
+  final String? jobThumbnailUrl;
 
   const PrinterTelemetry({
     this.connection = ConnectionStateStatus.disconnected,
@@ -288,6 +289,7 @@ class PrinterTelemetry {
     this.remoteScreenWidth = 800,
     this.remoteScreenHeight = 480,
     this.remoteScreenName,
+    this.jobThumbnailUrl,
   });
 
   PrinterTelemetry copyWith({
@@ -321,6 +323,8 @@ class PrinterTelemetry {
     int? remoteScreenWidth,
     int? remoteScreenHeight,
     String? remoteScreenName,
+    String? jobThumbnailUrl,
+    bool clearJobThumbnail = false,
   }) {
     return PrinterTelemetry(
       connection: connection ?? this.connection,
@@ -353,6 +357,9 @@ class PrinterTelemetry {
       remoteScreenWidth: remoteScreenWidth ?? this.remoteScreenWidth,
       remoteScreenHeight: remoteScreenHeight ?? this.remoteScreenHeight,
       remoteScreenName: remoteScreenName ?? this.remoteScreenName,
+      jobThumbnailUrl: clearJobThumbnail
+          ? null
+          : (jobThumbnailUrl ?? this.jobThumbnailUrl),
     );
   }
 }
@@ -361,11 +368,17 @@ class RemoteGcodeFile {
   final String name;
   final int sizeBytes;
   final DateTime? modified;
+  final int? estimatedSeconds;
+  final double? filamentGrams;
+  final String? thumbnailUrl;
 
   const RemoteGcodeFile({
     required this.name,
     this.sizeBytes = 0,
     this.modified,
+    this.estimatedSeconds,
+    this.filamentGrams,
+    this.thumbnailUrl,
   });
 
   String get formattedSize {
@@ -374,6 +387,15 @@ class RemoteGcodeFile {
       return '${(sizeBytes / 1024).toStringAsFixed(1)} KB';
     }
     return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  String? get formattedDuration {
+    final s = estimatedSeconds;
+    if (s == null || s <= 0) return null;
+    final h = s ~/ 3600;
+    final m = (s % 3600) ~/ 60;
+    if (h > 0) return '${h}h ${m}m';
+    return '${m}m';
   }
 }
 

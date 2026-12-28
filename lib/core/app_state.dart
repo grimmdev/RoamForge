@@ -9,9 +9,13 @@ import '../drivers/moonraker_driver.dart';
 import '../drivers/printer_driver.dart';
 import '../mcp/mcp_server.dart';
 import '../theme/roamforge_theme.dart';
+import 'models/filament_spool.dart';
 import 'models/gcode_script.dart';
+import 'models/print_history_entry.dart';
 import 'models/printer_models.dart';
 import 'models/temp_preset.dart';
+import 'notifications/alert_dispatcher.dart';
+import 'notifications/notification_service.dart';
 import 'security/hybrid_encrypted_store.dart';
 
 class AppState extends ChangeNotifier {
@@ -53,6 +57,16 @@ class AppState extends ChangeNotifier {
   static const _kMcpPortKey = 'rf_mcp_port';
   static const _kMcpApiKeyKey = 'rf_mcp_api_key';
   static const _kMcpToolsKey = 'rf_mcp_tools';
+  static const _kSpoolsKey = 'rf_spools_v1';
+  static const _kPrintHistoryKey = 'rf_print_history_v1';
+  static const _kNotificationsEnabledKey = 'rf_notifications_enabled';
+  static const _kWebhookUrlKey = 'rf_webhook_url';
+  static const _kEmailEnabledKey = 'rf_email_enabled';
+  static const _kSmtpHostKey = 'rf_smtp_host';
+  static const _kSmtpPortKey = 'rf_smtp_port';
+  static const _kSmtpUserKey = 'rf_smtp_user';
+  static const _kSmtpPassKey = 'rf_smtp_pass';
+  static const _kEmailToKey = 'rf_email_to';
 
   final HybridEncryptedStore _store;
 
@@ -72,6 +86,19 @@ class AppState extends ChangeNotifier {
   final Map<String, List<RemoteGcodeFile>> _filesCache = {};
   List<GcodeScript> _scripts = [];
   List<TempPreset> _tempPresets = [];
+  List<FilamentSpool> _spools = [];
+  List<PrintHistoryEntry> _printHistory = [];
+  final List<TempSample> _tempHistory = [];
+  final Map<String, Timer> _writeTimers = {};
+  PrintJobState _lastJobState = PrintJobState.standby;
+  bool _notificationsEnabled = true;
+  String _webhookUrl = '';
+  bool _emailEnabled = false;
+  String _smtpHost = '';
+  int _smtpPort = 465;
+  String _smtpUser = '';
+  String _smtpPass = '';
+  String _emailTo = '';
   bool _loadingFiles = false;
   String? _filesError;
 
@@ -132,6 +159,23 @@ class AppState extends ChangeNotifier {
   List<RemoteGcodeFile> get files => List.unmodifiable(_files);
   List<GcodeScript> get scripts => List.unmodifiable(_scripts);
   List<TempPreset> get tempPresets => List.unmodifiable(_tempPresets);
+  List<FilamentSpool> get spools => List.unmodifiable(_spools);
+  List<PrintHistoryEntry> get printHistory => List.unmodifiable(_printHistory);
+  List<TempSample> get tempHistory => List.unmodifiable(_tempHistory);
+  bool get notificationsEnabled => _notificationsEnabled;
+  String get webhookUrl => _webhookUrl;
+  bool get emailEnabled => _emailEnabled;
+  String get smtpHost => _smtpHost;
+  int get smtpPort => _smtpPort;
+  String get smtpUser => _smtpUser;
+  String get smtpPass => _smtpPass;
+  String get emailTo => _emailTo;
+  FilamentSpool? spoolForSlot(int slotIndex) {
+    for (final s in _spools) {
+      if (s.assignedSlotIndex == slotIndex) return s;
+    }
+    return null;
+  }
   bool get loadingFiles => _loadingFiles;
   String? get filesError => _filesError;
 
@@ -249,6 +293,16 @@ class AppState extends ChangeNotifier {
     }
 
     _mcpEnabled = await _store.readBool(_kMcpEnabledKey) ?? false;
+    _notificationsEnabled =
+        await _store.readBool(_kNotificationsEnabledKey) ?? true;
+    _webhookUrl = await _store.readString(_kWebhookUrlKey) ?? '';
+    _emailEnabled = await _store.readBool(_kEmailEnabledKey) ?? false;
+    _smtpHost = await _store.readString(_kSmtpHostKey) ?? '';
+    _smtpPort = await _store.readInt(_kSmtpPortKey) ?? 465;
+    _smtpUser = await _store.readString(_kSmtpUserKey) ?? '';
+    _smtpPass = await _store.readString(_kSmtpPassKey) ?? '';
+    _emailTo = await _store.readString(_kEmailToKey) ?? '';
+    unawaited(NotificationService.instance.init());
     _mcpPort = await _store.readInt(_kMcpPortKey) ?? 8765;
     _mcpApiKey = await _store.readString(_kMcpApiKeyKey) ?? '';
     final rawMcpTools = await _store.readString(_kMcpToolsKey);
@@ -257,6 +311,26 @@ class AppState extends ChangeNotifier {
         _mcpEnabledTools = (jsonDecode(rawMcpTools) as List<dynamic>)
             .map((e) => e.toString())
             .toSet();
+      } catch (_) {}
+    }
+
+    final rawSpools = await _store.readString(_kSpoolsKey);
+    if (rawSpools != null && rawSpools.isNotEmpty) {
+      try {
+        _spools = (jsonDecode(rawSpools) as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map(FilamentSpool.fromJson)
+            .toList();
+      } catch (_) {}
+    }
+
+    final rawHistory = await _store.readString(_kPrintHistoryKey);
+    if (rawHistory != null && rawHistory.isNotEmpty) {
+      try {
+        _printHistory = (jsonDecode(rawHistory) as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map(PrintHistoryEntry.fromJson)
+            .toList();
       } catch (_) {}
     }
 
@@ -300,15 +374,108 @@ class AppState extends ChangeNotifier {
     _driver = _createDriver(cfg);
     _telemetry = _driver!.currentTelemetry;
     _lastConnection = _telemetry.connection;
+    _lastJobState = _telemetry.jobState;
     _telemetrySub = _driver!.telemetryStream.listen((t) {
       final justConnected = _lastConnection != ConnectionStateStatus.connected &&
           t.connection == ConnectionStateStatus.connected;
+      final prevJob = _lastJobState;
       _lastConnection = t.connection;
+      _lastJobState = t.jobState;
       _telemetry = t;
+
+      // Record rolling 15-minute temperature history (throttled to ~2s).
+      if (t.connection == ConnectionStateStatus.connected) {
+        final now = DateTime.now();
+        final shouldAdd = _tempHistory.isEmpty ||
+            now.difference(_tempHistory.last.timestamp).inSeconds >= 2;
+        if (shouldAdd) {
+          _tempHistory.add(TempSample(
+            timestamp: now,
+            nozzleTemp: t.nozzleTemp,
+            nozzleTarget: t.nozzleTarget,
+            bedTemp: t.bedTemp,
+            bedTarget: t.bedTarget,
+          ));
+          final cutoff = now.subtract(const Duration(minutes: 15));
+          _tempHistory.removeWhere((s) => s.timestamp.isBefore(cutoff));
+        }
+      }
+
+      // Record observed print completion / cancel / error into history.
+      final wasActive =
+          prevJob == PrintJobState.printing || prevJob == PrintJobState.paused;
+      final isTerminal = t.jobState == PrintJobState.complete ||
+          t.jobState == PrintJobState.cancelled ||
+          t.jobState == PrintJobState.error;
+      if (wasActive && isTerminal) {
+        final outcome = switch (t.jobState) {
+          PrintJobState.complete => 'complete',
+          PrintJobState.cancelled => 'cancelled',
+          _ => 'error',
+        };
+        final jobName = t.filename.isNotEmpty ? t.filename : 'Untitled print';
+        final pName = activePrinter?.name ?? 'Printer';
+        unawaited(_addPrintHistory(PrintHistoryEntry(
+          id: 'h-${DateTime.now().millisecondsSinceEpoch}',
+          filename: jobName,
+          printerName: pName,
+          outcome: outcome,
+          durationSeconds: t.printDurationSeconds,
+          finishedAt: DateTime.now(),
+        )));
+        if (_notificationsEnabled) {
+          final title = switch (t.jobState) {
+            PrintJobState.complete => 'Print complete',
+            PrintJobState.cancelled => 'Print cancelled',
+            _ => 'Print error',
+          };
+          unawaited(NotificationService.instance.show(
+            title: title,
+            body: '$jobName on $pName',
+          ));
+          unawaited(AlertDispatcher.dispatchAll(
+            title: title,
+            body: '$jobName on $pName',
+            event: outcome,
+            printerName: pName,
+            webhookUrl: _webhookUrl,
+            emailEnabled: _emailEnabled,
+            smtpHost: _smtpHost,
+            smtpPort: _smtpPort,
+            smtpUser: _smtpUser,
+            smtpPass: _smtpPass,
+            emailTo: _emailTo,
+          ));
+        }
+      } else if (_notificationsEnabled &&
+          prevJob == PrintJobState.printing &&
+          t.jobState == PrintJobState.paused) {
+        final jobName = t.filename.isNotEmpty ? t.filename : 'Active print';
+        final pName = activePrinter?.name ?? 'Printer';
+        unawaited(NotificationService.instance.show(
+          title: 'Print paused',
+          body: '$jobName on $pName',
+        ));
+        unawaited(AlertDispatcher.dispatchAll(
+          title: 'Print paused',
+          body: '$jobName on $pName',
+          event: 'paused',
+          printerName: pName,
+          webhookUrl: _webhookUrl,
+          emailEnabled: _emailEnabled,
+          smtpHost: _smtpHost,
+          smtpPort: _smtpPort,
+          smtpUser: _smtpUser,
+          smtpPass: _smtpPass,
+          emailTo: _emailTo,
+        ));
+      }
+
       notifyListeners();
       if (justConnected) {
         unawaited(_runAutoExecuteScripts());
         unawaited(refreshFiles());
+        unawaited(refreshPrintHistory());
       }
     });
     _consoleSub = _driver!.consoleStream.listen((entry) {
@@ -339,6 +506,7 @@ class AppState extends ChangeNotifier {
     _files = List.of(_filesCache[id] ?? const []);
     _filesError = null;
     _consoleLogs.clear();
+    _tempHistory.clear();
     _bindDriver(autoConnect: autoConnect);
     await _savePrinters();
     notifyListeners();
@@ -476,16 +644,30 @@ class AppState extends ChangeNotifier {
     await _store.writeString(_kRemoteSlicerUrlKey, _remoteSlicerUrl);
   }
 
+  void _scheduleWrite(String key, Future<void> Function() writeFn) {
+    _writeTimers.remove(key)?.cancel();
+    _writeTimers[key] = Timer(const Duration(milliseconds: 250), () {
+      _writeTimers.remove(key);
+      unawaited(writeFn());
+    });
+  }
+
   Future<void> setSliceLayerHeight(double value) async {
     _sliceLayerHeight = value;
     notifyListeners();
-    await _store.writeString(_kSliceLayerHeightKey, value.toStringAsFixed(2));
+    _scheduleWrite(
+      _kSliceLayerHeightKey,
+      () => _store.writeString(_kSliceLayerHeightKey, value.toStringAsFixed(2)),
+    );
   }
 
   Future<void> setSliceInitialLayerHeight(double value) async {
     _sliceInitialLayerHeight = value;
     notifyListeners();
-    await _store.writeString(_kSliceInitialLayerKey, value.toStringAsFixed(2));
+    _scheduleWrite(
+      _kSliceInitialLayerKey,
+      () => _store.writeString(_kSliceInitialLayerKey, value.toStringAsFixed(2)),
+    );
   }
 
   Future<void> setSliceSeamPosition(String value) async {
@@ -497,7 +679,7 @@ class AppState extends ChangeNotifier {
   Future<void> setSliceInfillPercent(int value) async {
     _sliceInfillPercent = value;
     notifyListeners();
-    await _store.writeInt(_kSliceInfillKey, value);
+    _scheduleWrite(_kSliceInfillKey, () => _store.writeInt(_kSliceInfillKey, value));
   }
 
   Future<void> setSliceInfillPattern(String value) async {
@@ -527,25 +709,25 @@ class AppState extends ChangeNotifier {
   Future<void> setSliceOuterWallSpeed(int value) async {
     _sliceOuterWallSpeed = value;
     notifyListeners();
-    await _store.writeInt(_kSliceOuterSpeedKey, value);
+    _scheduleWrite(_kSliceOuterSpeedKey, () => _store.writeInt(_kSliceOuterSpeedKey, value));
   }
 
   Future<void> setSliceInnerWallSpeed(int value) async {
     _sliceInnerWallSpeed = value;
     notifyListeners();
-    await _store.writeInt(_kSliceInnerSpeedKey, value);
+    _scheduleWrite(_kSliceInnerSpeedKey, () => _store.writeInt(_kSliceInnerSpeedKey, value));
   }
 
   Future<void> setSliceInfillSpeed(int value) async {
     _sliceInfillSpeed = value;
     notifyListeners();
-    await _store.writeInt(_kSliceInfillSpeedKey, value);
+    _scheduleWrite(_kSliceInfillSpeedKey, () => _store.writeInt(_kSliceInfillSpeedKey, value));
   }
 
   Future<void> setSliceTravelSpeed(int value) async {
     _sliceTravelSpeed = value;
     notifyListeners();
-    await _store.writeInt(_kSliceTravelSpeedKey, value);
+    _scheduleWrite(_kSliceTravelSpeedKey, () => _store.writeInt(_kSliceTravelSpeedKey, value));
   }
 
   Future<void> setSliceSupports(bool value) async {
@@ -581,19 +763,22 @@ class AppState extends ChangeNotifier {
   Future<void> setSliceBrimWidth(double value) async {
     _sliceBrimWidth = value;
     notifyListeners();
-    await _store.writeString(_kSliceBrimWidthKey, value.toStringAsFixed(1));
+    _scheduleWrite(
+      _kSliceBrimWidthKey,
+      () => _store.writeString(_kSliceBrimWidthKey, value.toStringAsFixed(1)),
+    );
   }
 
   Future<void> setSliceSkirtLoops(int value) async {
     _sliceSkirtLoops = value;
     notifyListeners();
-    await _store.writeInt(_kSliceSkirtLoopsKey, value);
+    _scheduleWrite(_kSliceSkirtLoopsKey, () => _store.writeInt(_kSliceSkirtLoopsKey, value));
   }
 
   Future<void> setSliceNozzleTemp(int value) async {
     _sliceNozzleTemp = value;
     notifyListeners();
-    await _store.writeInt(_kSliceNozzleTempKey, value);
+    _scheduleWrite(_kSliceNozzleTempKey, () => _store.writeInt(_kSliceNozzleTempKey, value));
   }
 
   Future<void> setSliceBedTemp(int value) async {
@@ -740,8 +925,143 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  Future<void> upsertSpool(FilamentSpool spool) async {
+    final next = <FilamentSpool>[];
+    var replaced = false;
+    for (final existing in _spools) {
+      if (existing.id == spool.id) {
+        next.add(spool);
+        replaced = true;
+      } else if (spool.assignedSlotIndex != null &&
+          existing.assignedSlotIndex == spool.assignedSlotIndex) {
+        next.add(existing.copyWith(clearSlot: true));
+      } else {
+        next.add(existing);
+      }
+    }
+    if (!replaced) next.add(spool);
+    _spools = next;
+    notifyListeners();
+    await _store.writeString(
+      _kSpoolsKey,
+      jsonEncode(_spools.map((s) => s.toJson()).toList()),
+    );
+  }
+
+  Future<void> deleteSpool(String id) async {
+    _spools = _spools.where((s) => s.id != id).toList();
+    notifyListeners();
+    await _store.writeString(
+      _kSpoolsKey,
+      jsonEncode(_spools.map((s) => s.toJson()).toList()),
+    );
+  }
+
+  /// Optionally links an Inventory spool to a printer slot (or clears the link).
+  Future<void> linkSpoolToSlot(int slotIndex, String? spoolId) async {
+    _spools = _spools.map((s) {
+      if (spoolId != null && s.id == spoolId) {
+        return s.copyWith(assignedSlotIndex: slotIndex);
+      }
+      if (s.assignedSlotIndex == slotIndex) {
+        return s.copyWith(clearSlot: true);
+      }
+      return s;
+    }).toList();
+    notifyListeners();
+    await _store.writeString(
+      _kSpoolsKey,
+      jsonEncode(_spools.map((s) => s.toJson()).toList()),
+    );
+  }
+
+  Future<void> _addPrintHistory(PrintHistoryEntry entry) async {
+    _printHistory = [entry, ..._printHistory];
+    if (_printHistory.length > 200) {
+      _printHistory = _printHistory.sublist(0, 200);
+    }
+    notifyListeners();
+    await _store.writeString(
+      _kPrintHistoryKey,
+      jsonEncode(_printHistory.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<void> setNotificationsEnabled(bool enabled) async {
+    _notificationsEnabled = enabled;
+    notifyListeners();
+    await _store.writeBool(_kNotificationsEnabledKey, enabled);
+    if (enabled) {
+      await NotificationService.instance.requestPermission();
+    }
+  }
+
+  Future<void> saveAlertSettings({
+    required String webhookUrl,
+    required bool emailEnabled,
+    required String smtpHost,
+    required int smtpPort,
+    required String smtpUser,
+    required String smtpPass,
+    required String emailTo,
+  }) async {
+    _webhookUrl = webhookUrl.trim();
+    _emailEnabled = emailEnabled;
+    _smtpHost = smtpHost.trim();
+    _smtpPort = smtpPort.clamp(1, 65535);
+    _smtpUser = smtpUser.trim();
+    _smtpPass = smtpPass;
+    _emailTo = emailTo.trim();
+    notifyListeners();
+    await _store.writeString(_kWebhookUrlKey, _webhookUrl);
+    await _store.writeBool(_kEmailEnabledKey, _emailEnabled);
+    await _store.writeString(_kSmtpHostKey, _smtpHost);
+    await _store.writeInt(_kSmtpPortKey, _smtpPort);
+    await _store.writeString(_kSmtpUserKey, _smtpUser);
+    await _store.writeString(_kSmtpPassKey, _smtpPass);
+    await _store.writeString(_kEmailToKey, _emailTo);
+  }
+
+  Future<void> refreshPrintHistory() async {
+    final d = _driver;
+    if (d is! MoonrakerDriver) return;
+    try {
+      final remote = await d.fetchHistory(limit: 50);
+      if (remote.isEmpty) return;
+      final existingIds = _printHistory.map((e) => e.id).toSet();
+      final merged = [..._printHistory];
+      var added = false;
+      for (final item in remote) {
+        if (existingIds.add(item.id)) {
+          merged.add(item);
+          added = true;
+        }
+      }
+      if (added) {
+        merged.sort((a, b) => b.finishedAt.compareTo(a.finishedAt));
+        _printHistory =
+            merged.length > 200 ? merged.sublist(0, 200) : merged;
+        notifyListeners();
+        await _store.writeString(
+          _kPrintHistoryKey,
+          jsonEncode(_printHistory.map((e) => e.toJson()).toList()),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> clearPrintHistory() async {
+    _printHistory = [];
+    notifyListeners();
+    await _store.delete(_kPrintHistoryKey);
+  }
+
   @override
   void dispose() {
+    for (final timer in _writeTimers.values) {
+      timer.cancel();
+    }
+    _writeTimers.clear();
     unawaited(_mcpServer.stop());
     _telemetrySub?.cancel();
     _consoleSub?.cancel();

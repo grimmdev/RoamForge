@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../core/models/print_history_entry.dart';
 import '../core/models/printer_models.dart';
 import 'printer_driver.dart';
 
@@ -35,6 +36,12 @@ class MoonrakerDriver implements PrinterDriver {
   StreamSubscription? _wsSub;
   int _nextId = 1;
   bool _disposed = false;
+  final Map<int, String> _slotLaneNames = {};
+  final List<String> _afcObjects = [];
+  bool _hasZmodColor = false;
+  bool _hasLedOnOffMacros = false;
+  String? _ledObjectName;
+  String? _lastThumbFilename;
 
   MoonrakerDriver(this.config);
 
@@ -284,15 +291,63 @@ class MoonrakerDriver implements PrinterDriver {
           _applyStatus(result['status'] as Map<String, dynamic>);
         }
         if (result.containsKey('objects')) {
-          final objects = (result['objects'] as List<dynamic>)
-              .map((e) => e.toString())
+          final allObjects =
+              (result['objects'] as List<dynamic>).map((e) => e.toString()).toList();
+          final macros = allObjects
               .where((o) => o.startsWith('gcode_macro '))
               .map((o) => o.replaceFirst('gcode_macro ', ''))
               .where((o) => !o.startsWith('_'))
               .toList()
             ..sort();
-          if (objects.isNotEmpty) {
-            _emitTelemetry(_telemetry.copyWith(macros: objects));
+          if (macros.isNotEmpty) {
+            _emitTelemetry(_telemetry.copyWith(macros: macros));
+          }
+          _hasLedOnOffMacros =
+              macros.contains('LED_ON') && macros.contains('LED_OFF');
+
+          // Discover LED object (e.g. `led chamber_led`) for live LED state.
+          final ledObj = allObjects.firstWhere(
+            (o) => o.startsWith('led ') || o.startsWith('output_pin led'),
+            orElse: () => '',
+          );
+          if (ledObj.isNotEmpty) {
+            _ledObjectName = ledObj;
+            _sendRpc('printer.objects.query', {
+              'objects': {ledObj: null},
+            });
+            _sendRpc('printer.objects.subscribe', {
+              'objects': {ledObj: null},
+            });
+          }
+
+          // Discover Z-Mod multi-material color/IFS object or AFC lanes.
+          final hasZmod = allObjects.contains('zmod_color');
+          if (hasZmod) {
+            _hasZmodColor = true;
+            _sendRpc('printer.objects.query', {
+              'objects': {'zmod_color': null},
+            });
+            _sendRpc('printer.objects.subscribe', {
+              'objects': {'zmod_color': null},
+            });
+          }
+
+          final afcObjs = allObjects
+              .where((o) =>
+                  o == 'AFC' ||
+                  o.startsWith('AFC_stepper ') ||
+                  o.startsWith('AFC_lane '))
+              .toList()
+            ..sort();
+          if (afcObjs.isNotEmpty) {
+            _afcObjects
+              ..clear()
+              ..addAll(afcObjs);
+            final queryMap = <String, dynamic>{};
+            for (final obj in afcObjs) {
+              queryMap[obj] = null;
+            }
+            _sendRpc('printer.objects.query', {'objects': queryMap});
           }
         }
       }
@@ -358,6 +413,13 @@ class MoonrakerDriver implements PrinterDriver {
       final newFilename = stats['filename'] as String? ?? next.filename;
       final jobChanged =
           newFilename != next.filename && newFilename.isNotEmpty;
+      if (newFilename.isEmpty) {
+        _lastThumbFilename = null;
+        next = next.copyWith(clearJobThumbnail: true);
+      } else if (newFilename != _lastThumbFilename) {
+        _lastThumbFilename = newFilename;
+        unawaited(_fetchJobThumbnail(newFilename));
+      }
       next = next.copyWith(
         jobState: jobState,
         filename: newFilename,
@@ -392,7 +454,160 @@ class MoonrakerDriver implements PrinterDriver {
       }
     }
 
+    // Parse LED state if discovered (e.g. `led chamber_led`).
+    if (_ledObjectName != null) {
+      final ledData = status[_ledObjectName!] as Map<String, dynamic>?;
+      if (ledData != null) {
+        final colorData = ledData['color_data'] as List<dynamic>?;
+        if (colorData != null && colorData.isNotEmpty) {
+          final first = colorData.first;
+          if (first is List) {
+            final isOn = first.any((v) => (v is num) && v > 0.01);
+            next = next.copyWith(ledOn: isOn);
+          }
+        } else if (ledData['value'] is num) {
+          next = next.copyWith(ledOn: (ledData['value'] as num) > 0.01);
+        }
+      }
+    }
+
+    // Parse Z-Mod `zmod_color` IFS slots when present.
+    final zmodColor = status['zmod_color'] as Map<String, dynamic>?;
+    if (zmodColor != null) {
+      _hasZmodColor = true;
+      final rawSlots = zmodColor['slots'] as List<dynamic>?;
+      final activeChannel = (zmodColor['channel'] as num?)?.toInt();
+      if (rawSlots != null && rawSlots.isNotEmpty) {
+        final parsed = rawSlots.whereType<Map<String, dynamic>>().map((s) {
+          final idNum = int.tryParse(s['ID']?.toString() ?? '') ?? 1;
+          final slotIndex = idNum > 0 ? idNum - 1 : idNum;
+          final mat = (s['Material'] as String? ?? '').trim();
+          final hex = (s['HEX'] as String? ?? '').trim();
+          final hasFilament = s['hasFilament'] as bool? ?? true;
+          return FilamentSlot(
+            index: slotIndex,
+            label: 'Slot $idNum',
+            material: hasFilament ? (mat.isNotEmpty ? mat : 'Unknown') : 'Empty',
+            colorHex: _parseHexColor(hex) ?? 0xFF90A4AE,
+            active: activeChannel != null && activeChannel == idNum,
+          );
+        }).toList()
+          ..sort((a, b) => a.index.compareTo(b.index));
+        next = next.copyWith(slots: parsed);
+      }
+    }
+
+    // Parse multi-material AFC / lane objects when present.
+    final afcRoot = status['AFC'] as Map<String, dynamic>?;
+    final activeLaneName = afcRoot?['current_load'] as String?;
+    final discoveredSlots = <FilamentSlot>[];
+    for (final entry in status.entries) {
+      final key = entry.key;
+      if (!key.startsWith('AFC_stepper ') && !key.startsWith('AFC_lane ')) {
+        continue;
+      }
+      final data = entry.value;
+      if (data is! Map<String, dynamic>) continue;
+      final laneName = key.replaceFirst(RegExp(r'^AFC_(stepper|lane)\s+'), '');
+      final mapVal = (data['map'] as String? ?? '').toUpperCase();
+      final idxMatch = RegExp(r'\d+').firstMatch(mapVal) ??
+          RegExp(r'\d+').firstMatch(laneName);
+      final rawIdx = int.tryParse(idxMatch?.group(0) ?? '') ?? discoveredSlots.length;
+      final slotIndex = mapVal.startsWith('T') ? rawIdx : rawIdx;
+      final material = (data['material'] as String? ?? '').trim();
+      final rawColor = (data['color'] as String? ?? '').trim();
+      final colorHex = _parseHexColor(rawColor) ?? 0xFF90A4AE;
+      final isActive = (activeLaneName != null && activeLaneName == laneName) ||
+          (data['status']?.toString().toLowerCase() == 'loaded') ||
+          (data['load'] == true);
+      _slotLaneNames[slotIndex] = laneName;
+      discoveredSlots.add(FilamentSlot(
+        index: slotIndex,
+        label: mapVal.isNotEmpty ? mapVal : laneName,
+        material: material.isNotEmpty ? material : 'Unknown',
+        colorHex: colorHex,
+        active: isActive,
+      ));
+    }
+    if (discoveredSlots.isNotEmpty) {
+      discoveredSlots.sort((a, b) => a.index.compareTo(b.index));
+      next = next.copyWith(slots: discoveredSlots);
+    } else if (activeLaneName != null && next.slots.isNotEmpty) {
+      next = next.copyWith(
+        slots: next.slots
+            .map((s) => s.copyWith(active: _slotLaneNames[s.index] == activeLaneName))
+            .toList(),
+      );
+    }
+
     _emitTelemetry(next);
+  }
+
+  Future<void> _fetchJobThumbnail(String filename) async {
+    try {
+      final res = await http
+          .get(
+            _httpBase.replace(
+              path: '/server/files/metadata',
+              queryParameters: {'filename': filename},
+            ),
+          )
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode != 200) return;
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final result = data['result'] as Map<String, dynamic>?;
+      final thumbs = result?['thumbnails'] as List<dynamic>?;
+      if (thumbs == null || thumbs.isEmpty) {
+        if (!_disposed && _lastThumbFilename == filename) {
+          _emitTelemetry(_telemetry.copyWith(clearJobThumbnail: true));
+        }
+        return;
+      }
+
+      // Pick the largest available thumbnail by width * height.
+      Map<String, dynamic>? best;
+      var bestArea = -1;
+      for (final item in thumbs.whereType<Map<String, dynamic>>()) {
+        final w = (item['width'] as num?)?.toInt() ?? 0;
+        final h = (item['height'] as num?)?.toInt() ?? 0;
+        final rel = (item['relative_path'] as String? ?? '').trim();
+        if (rel.isEmpty) continue;
+        final area = w * h;
+        if (area >= bestArea) {
+          bestArea = area;
+          best = item;
+        }
+      }
+      final relPath = (best?['relative_path'] as String? ?? '').trim();
+      if (relPath.isEmpty) return;
+
+      final dir = filename.contains('/')
+          ? filename.substring(0, filename.lastIndexOf('/') + 1)
+          : '';
+      final fullPath = '$dir$relPath';
+      final thumbUrl = _httpBase
+          .replace(
+            path: '/server/files/gcodes/$fullPath',
+            queryParameters: null,
+          )
+          .toString();
+
+      if (!_disposed && _lastThumbFilename == filename) {
+        _emitTelemetry(_telemetry.copyWith(jobThumbnailUrl: thumbUrl));
+      }
+    } catch (_) {}
+  }
+
+  int? _parseHexColor(String raw) {
+    final cleaned = raw.replaceAll('#', '').trim();
+    if (cleaned.length == 6) {
+      final val = int.tryParse('FF$cleaned', radix: 16);
+      return val;
+    }
+    if (cleaned.length == 8) {
+      return int.tryParse(cleaned, radix: 16);
+    }
+    return null;
   }
 
   @override
@@ -451,8 +666,48 @@ class MoonrakerDriver implements PrinterDriver {
 
   @override
   Future<void> setLed(bool on) async {
-    await sendGcode(on ? 'SET_LED_ON' : 'SET_LED_OFF');
+    if (_hasLedOnOffMacros) {
+      await sendGcode(on ? 'LED_ON' : 'LED_OFF');
+    } else if (_ledObjectName != null && _ledObjectName!.startsWith('led ')) {
+      final name = _ledObjectName!.substring(4).trim();
+      await sendGcode('SET_LED LED=$name WHITE=${on ? 1 : 0}');
+    } else {
+      await sendGcode(on ? 'LED_ON' : 'LED_OFF');
+    }
     _emitTelemetry(_telemetry.copyWith(ledOn: on));
+  }
+
+  Future<List<PrintHistoryEntry>> fetchHistory({int limit = 50}) async {
+    final res = await http
+        .get(
+          _httpBase.replace(
+            path: '/server/history/list',
+            queryParameters: {'limit': '$limit', 'order': 'desc'},
+          ),
+        )
+        .timeout(const Duration(seconds: 6));
+    if (res.statusCode != 200) return const [];
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final result = data['result'] as Map<String, dynamic>?;
+    final jobs = result?['jobs'] as List<dynamic>? ?? const [];
+    return jobs.whereType<Map<String, dynamic>>().map((job) {
+      final status = (job['status'] as String? ?? '').toLowerCase();
+      final outcome = switch (status) {
+        'completed' => 'complete',
+        'cancelled' => 'cancelled',
+        _ => 'error',
+      };
+      final endSec = (job['end_time'] as num?)?.toDouble() ??
+          (DateTime.now().millisecondsSinceEpoch / 1000.0);
+      return PrintHistoryEntry(
+        id: 'mr-${job['job_id'] ?? job['filename'] ?? endSec}',
+        filename: job['filename'] as String? ?? 'Unknown job',
+        printerName: config.name,
+        outcome: outcome,
+        durationSeconds: (job['print_duration'] as num?)?.round() ?? 0,
+        finishedAt: DateTime.fromMillisecondsSinceEpoch((endSec * 1000).round()),
+      );
+    }).toList();
   }
 
   @override
@@ -505,22 +760,59 @@ class MoonrakerDriver implements PrinterDriver {
   @override
   Future<List<RemoteGcodeFile>> listFiles() async {
     final res = await http
-        .get(_httpBase.replace(path: '/server/files/list', queryParameters: {'root': 'gcodes'}))
+        .get(_httpBase.replace(
+          path: '/server/files/directory',
+          queryParameters: {'path': 'gcodes', 'extended': 'true'},
+        ))
         .timeout(const Duration(seconds: 6));
     if (res.statusCode != 200) {
       throw Exception('HTTP ${res.statusCode}: ${res.body}');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
-    final list = (data['result'] as List<dynamic>? ?? []);
-    return list.map((item) {
-      final map = item as Map<String, dynamic>;
+    final result = data['result'] as Map<String, dynamic>?;
+    final list = (result?['files'] as List<dynamic>? ?? const []);
+    return list.whereType<Map<String, dynamic>>().map((map) {
       final mod = (map['modified'] as num?)?.toDouble();
+      final name = map['filename'] as String? ?? map['path'] as String? ?? '';
+      final estSec = (map['estimated_time'] as num?)?.round();
+      final filG = (map['filament_weight_total'] as num?)?.toDouble();
+      String? thumbUrl;
+      final thumbs = map['thumbnails'] as List<dynamic>?;
+      if (thumbs != null && thumbs.isNotEmpty) {
+        Map<String, dynamic>? best;
+        var bestArea = -1;
+        for (final t in thumbs.whereType<Map<String, dynamic>>()) {
+          final rel = (t['relative_path'] as String? ?? '').trim();
+          if (rel.isEmpty) continue;
+          final area = ((t['width'] as num?)?.toInt() ?? 0) *
+              ((t['height'] as num?)?.toInt() ?? 0);
+          if (area >= bestArea) {
+            bestArea = area;
+            best = t;
+          }
+        }
+        final relPath = (best?['relative_path'] as String? ?? '').trim();
+        if (relPath.isNotEmpty) {
+          final dir = name.contains('/')
+              ? name.substring(0, name.lastIndexOf('/') + 1)
+              : '';
+          thumbUrl = _httpBase
+              .replace(
+                path: '/server/files/gcodes/$dir$relPath',
+                queryParameters: null,
+              )
+              .toString();
+        }
+      }
       return RemoteGcodeFile(
-        name: map['path'] as String? ?? '',
+        name: name,
         sizeBytes: (map['size'] as num?)?.toInt() ?? 0,
         modified: mod != null
             ? DateTime.fromMillisecondsSinceEpoch((mod * 1000).round())
             : null,
+        estimatedSeconds: estSec,
+        filamentGrams: filG,
+        thumbnailUrl: thumbUrl,
       );
     }).toList();
   }
@@ -554,10 +846,62 @@ class MoonrakerDriver implements PrinterDriver {
 
   @override
   Future<void> selectFilamentSlot(int slotIndex) async {
-    await sendGcode('T$slotIndex');
+    if (_hasZmodColor) {
+      await sendGcode('SET_EXTRUDER_SLOT SLOT=${slotIndex + 1}');
+    } else {
+      await sendGcode('T$slotIndex');
+    }
     final updated = _telemetry.slots
         .map((s) => s.copyWith(active: s.index == slotIndex))
         .toList();
+    _emitTelemetry(_telemetry.copyWith(slots: updated));
+  }
+
+  @override
+  Future<void> updateFilamentSlot({
+    required int slotIndex,
+    String? material,
+    int? colorHex,
+  }) async {
+    final existing = _telemetry.slots.firstWhere(
+      (s) => s.index == slotIndex,
+      orElse: () => FilamentSlot(
+        index: slotIndex,
+        label: 'Slot ${slotIndex + 1}',
+        material: 'PLA',
+        colorHex: 0xFFFFFFFF,
+      ),
+    );
+    final nextMat =
+        (material != null && material.isNotEmpty) ? material : existing.material;
+    final nextColor = colorHex ?? existing.colorHex;
+    final rgbHex =
+        (nextColor & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
+
+    if (_hasZmodColor) {
+      await sendGcode(
+        'CHANGE_ZCOLOR SLOT=${slotIndex + 1} HEX=$rgbHex TYPE=$nextMat SILENT=1',
+      );
+      _sendRpc('printer.objects.query', {
+        'objects': {'zmod_color': null},
+      });
+    } else {
+      final laneName = _slotLaneNames[slotIndex];
+      if (laneName != null && material != null && material.isNotEmpty) {
+        await sendGcode('SET_MATERIAL LANE=$laneName MATERIAL=$material');
+      }
+      if (laneName != null && colorHex != null) {
+        await sendGcode('SET_COLOR LANE=$laneName COLOR=$rgbHex');
+      }
+    }
+
+    final updated = _telemetry.slots.map((s) {
+      if (s.index != slotIndex) return s;
+      return s.copyWith(
+        material: nextMat,
+        colorHex: nextColor,
+      );
+    }).toList();
     _emitTelemetry(_telemetry.copyWith(slots: updated));
   }
 

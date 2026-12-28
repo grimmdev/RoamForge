@@ -168,6 +168,30 @@ class FlashforgeLanDriver implements PrinterDriver {
         ? config.cameraUrl
         : (detailCam != null && detailCam.isNotEmpty ? detailCam : null);
 
+    // Parse Stock FlashForge multi-material / IFS station slots when present.
+    List<FilamentSlot>? parsedSlots;
+    final matlInfo = d['matlStationInfo'] as Map<String, dynamic>?;
+    final rawSlotInfos = matlInfo?['slotInfos'] as List<dynamic>?;
+    final currentSlotId = (matlInfo?['currentSlotId'] as num?)?.toInt();
+    if (rawSlotInfos != null && rawSlotInfos.isNotEmpty) {
+      parsedSlots = rawSlotInfos.whereType<Map<String, dynamic>>().map((s) {
+        final slotId = (s['slotId'] as num?)?.toInt() ?? 0;
+        final matName = (s['materialName'] as String? ?? '').trim();
+        final rawColor = (s['materialColor'] as String? ?? '').replaceAll('#', '').trim();
+        final colorHex = rawColor.length == 6
+            ? (int.tryParse('FF$rawColor', radix: 16) ?? 0xFF90A4AE)
+            : 0xFF90A4AE;
+        return FilamentSlot(
+          index: slotId > 0 ? slotId - 1 : slotId,
+          label: 'Slot ${slotId > 0 ? slotId : 1}',
+          material: matName.isNotEmpty ? matName : 'Empty',
+          colorHex: colorHex,
+          active: currentSlotId != null && currentSlotId == slotId,
+        );
+      }).toList()
+        ..sort((a, b) => a.index.compareTo(b.index));
+    }
+
     _emitTelemetry(_telemetry.copyWith(
       jobState: jobState,
       filename: d['printFileName'] as String? ?? _telemetry.filename,
@@ -181,6 +205,7 @@ class FlashforgeLanDriver implements PrinterDriver {
       ledOn: (d['lightStatus'] as String?) == 'open' || _telemetry.ledOn,
       cameraStreamUrl: camUrl,
       cameraName: camUrl != null ? 'Printer Camera' : null,
+      slots: parsedSlots ?? _telemetry.slots,
     ));
   }
 
@@ -366,6 +391,23 @@ class FlashforgeLanDriver implements PrinterDriver {
         .map((s) => s.copyWith(active: s.index == slotIndex))
         .toList();
     _emitTelemetry(_telemetry.copyWith(slots: updated));
+  }
+
+  @override
+  Future<void> updateFilamentSlot({
+    required int slotIndex,
+    String? material,
+    int? colorHex,
+  }) async {
+    final updated = _telemetry.slots.map((s) {
+      if (s.index != slotIndex) return s;
+      return s.copyWith(
+        material: (material != null && material.isNotEmpty) ? material : s.material,
+        colorHex: colorHex ?? s.colorHex,
+      );
+    }).toList();
+    _emitTelemetry(_telemetry.copyWith(slots: updated));
+    _log('Updated local view for slot ${slotIndex + 1}. Stock LAN firmware does not expose remote slot color/material edits.');
   }
 
   @override

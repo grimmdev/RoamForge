@@ -20,7 +20,9 @@ const _flashforgeModels = <String>[
 ];
 
 class PrintersSettingsScreen extends StatelessWidget {
-  const PrintersSettingsScreen({super.key});
+  final bool showAppBar;
+
+  const PrintersSettingsScreen({super.key, this.showAppBar = true});
 
   @override
   Widget build(BuildContext context) {
@@ -30,18 +32,19 @@ class PrintersSettingsScreen extends StatelessWidget {
 
     return CustomScrollView(
       slivers: [
-        SliverAppBar(
-          floating: true,
-          title: const Text('Printers'),
-          actions: [
-            IconButton.filledTonal(
-              tooltip: 'Add printer',
-              onPressed: () => _showPrinterEditor(context, state),
-              icon: const Icon(Icons.add_rounded),
-            ),
-            const SizedBox(width: 12),
-          ],
-        ),
+        if (showAppBar)
+          SliverAppBar(
+            floating: true,
+            title: const Text('Printers'),
+            actions: [
+              IconButton.filledTonal(
+                tooltip: 'Add printer',
+                onPressed: () => _showPrinterEditor(context, state),
+                icon: const Icon(Icons.add_rounded),
+              ),
+              const SizedBox(width: 12),
+            ],
+          ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
           sliver: SliverToBoxAdapter(
@@ -101,10 +104,25 @@ class PrintersSettingsScreen extends StatelessWidget {
                           final cardWidth = cols == 1
                               ? w
                               : (w - gap * (cols - 1)) / cols;
-                          return Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: state.printers.map((p) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (!showAppBar) ...[
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FilledButton.tonalIcon(
+                                    onPressed: () =>
+                                        _showPrinterEditor(context, state),
+                                    icon: const Icon(Icons.add_rounded, size: 18),
+                                    label: const Text('Add Printer'),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                              ],
+                              Wrap(
+                                spacing: gap,
+                                runSpacing: gap,
+                                children: state.printers.map((p) {
                               final isActive = p.id == activeId;
                               return SizedBox(
                                 width: cardWidth,
@@ -192,6 +210,8 @@ class PrintersSettingsScreen extends StatelessWidget {
                                 ),
                               );
                             }).toList(),
+                              ),
+                            ],
                           );
                         },
                       ),
