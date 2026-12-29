@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ARG ORCA_VERSION=v2.3.0
 ARG ORCA_APPIMAGE_URL=""
