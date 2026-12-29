@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../core/app_state.dart';
+import '../core/catalog/model_catalog_service.dart';
+import '../core/models/catalog_model.dart';
 import '../core/models/filament_spool.dart';
 import '../core/models/gcode_script.dart';
 import '../core/models/temp_preset.dart';
@@ -287,6 +289,42 @@ const List<McpToolDef> kMcpTools = [
       'type': 'object',
       'properties': {
         'minutes': {'type': 'number', 'description': 'Lookback window in minutes (max 15)'},
+      },
+    },
+  ),
+  McpToolDef(
+    name: 'search_market_models',
+    label: 'Browse & Search Market',
+    description:
+        'Browse or search 3D models across Built-in and all configured Market sources.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'query': {'type': 'string', 'description': 'Search keywords (omit to browse built-in/default).'},
+        'source': {
+          'type': 'string',
+          'enum': ['builtin', 'thingiverse', 'myMiniFactory', 'manyfold', 'cults3d'],
+          'description': 'Optional source filter.',
+        },
+      },
+    },
+  ),
+  McpToolDef(
+    name: 'download_market_model',
+    label: 'Download Market STL',
+    description:
+        'Download an STL model from Market (Built-in, Thingiverse, or Manyfold), save it to Saved models, and optionally write it to output_path for slicing.',
+    inputSchema: {
+      'type': 'object',
+      'required': ['source', 'id'],
+      'properties': {
+        'source': {
+          'type': 'string',
+          'enum': ['builtin', 'thingiverse', 'manyfold'],
+        },
+        'id': {'type': 'string', 'description': 'Model ID returned by search_market_models.'},
+        'filename': {'type': 'string', 'description': 'Optional STL filename (defaults to model filename).'},
+        'output_path': {'type': 'string', 'description': 'Optional local path to write the downloaded .stl file.'},
       },
     },
   ),
@@ -963,6 +1001,93 @@ class RoamForgeMcpServer {
             .toList();
         return [
           {'type': 'text', 'text': jsonEncode({'samples': samples})},
+        ];
+
+      case 'search_market_models':
+        final query = (args['query'] as String?)?.trim() ?? '';
+        final sourceStr = (args['source'] as String?)?.trim();
+        CatalogSource? sourceFilter;
+        if (sourceStr != null && sourceStr.isNotEmpty) {
+          sourceFilter = CatalogSource.values.cast<CatalogSource?>().firstWhere(
+                (s) => s!.name == sourceStr,
+                orElse: () => null,
+              );
+        }
+        final res = await ModelCatalogService.searchAll(
+          query: query,
+          config: appState.catalogConfig,
+          sourceFilter: sourceFilter,
+        );
+        return [
+          {
+            'type': 'text',
+            'text': jsonEncode({
+              'models': res.items
+                  .map((i) => {
+                        'id': i.id,
+                        'source': i.source.name,
+                        'source_label': i.source.label,
+                        'title': i.title,
+                        'description': i.description,
+                        'file_name': i.fileName,
+                        'can_direct_download': i.canDirectDownload,
+                        if (i.pageUrl != null) 'page_url': i.pageUrl,
+                      })
+                  .toList(),
+              if (res.errors.isNotEmpty) 'errors': res.errors,
+            }),
+          },
+        ];
+
+      case 'download_market_model':
+        final sourceName = (args['source'] as String?)?.trim() ?? '';
+        final id = (args['id'] as String?)?.trim() ?? '';
+        if (sourceName.isEmpty || id.isEmpty) {
+          throw ArgumentError('source and id are required.');
+        }
+        final source = CatalogSource.values.firstWhere(
+          (s) => s.name == sourceName,
+          orElse: () => throw ArgumentError('Unsupported source: $sourceName'),
+        );
+        final rawFileName = (args['filename'] as String?)?.trim() ?? '';
+        final fileName = rawFileName.isNotEmpty
+            ? (rawFileName.toLowerCase().endsWith('.stl')
+                ? rawFileName
+                : '$rawFileName.stl')
+            : '${source.name}_$id.stl';
+        final item = CatalogModelItem(
+          id: id,
+          source: source,
+          title: sanitizeCatalogText('$sourceName $id', maxLength: 48),
+          description: 'Downloaded via MCP.',
+          fileName: fileName,
+          canDirectDownload: true,
+          isBuiltin: source == CatalogSource.builtin,
+        );
+        final bytes = await ModelCatalogService.downloadStl(
+          item: item,
+          config: appState.catalogConfig,
+        );
+        appState.saveCatalogModel(item, bytes);
+        final outputPath = (args['output_path'] as String?)?.trim() ?? '';
+        String? savedPath;
+        if (outputPath.isNotEmpty) {
+          final outFile = File(outputPath);
+          await outFile.parent.create(recursive: true);
+          await outFile.writeAsBytes(bytes);
+          savedPath = outFile.path;
+        }
+        return [
+          {
+            'type': 'text',
+            'text': jsonEncode({
+              'source': source.name,
+              'id': id,
+              'filename': fileName,
+              'size_bytes': bytes.length,
+              'output_path': ?savedPath,
+            }),
+          },
         ];
 
       case 'emergency_stop':

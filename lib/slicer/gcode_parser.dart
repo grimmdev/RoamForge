@@ -182,11 +182,48 @@ class GcodeParser {
       if (hasMove && (nx != x || ny != y || nz != z)) {
         final start = Vec3(x, y, z);
         final end = Vec3(nx, ny, nz);
-        currentSegments.add(GcodeSegment(
-          start: start,
-          end: end,
-          isExtruding: isExtruding,
-        ));
+        var merged = false;
+        if (currentSegments.isNotEmpty) {
+          final prev = currentSegments.last;
+          if (prev.isExtruding == isExtruding &&
+              (prev.end.x - start.x).abs() < 1e-4 &&
+              (prev.end.y - start.y).abs() < 1e-4 &&
+              (prev.end.z - start.z).abs() < 1e-4 &&
+              (end.z - prev.start.z).abs() < 1e-4) {
+            final vx1 = prev.end.x - prev.start.x;
+            final vy1 = prev.end.y - prev.start.y;
+            final vx2 = end.x - prev.end.x;
+            final vy2 = end.y - prev.end.y;
+            final l1 = vx1 * vx1 + vy1 * vy1;
+            final l2 = vx2 * vx2 + vy2 * vy2;
+            if (l1 > 1e-6 && l2 > 1e-6) {
+              final dot = vx1 * vx2 + vy1 * vy2;
+              if (dot > 0 && dot * dot >= 0.997 * l1 * l2) {
+                currentSegments[currentSegments.length - 1] = GcodeSegment(
+                  start: prev.start,
+                  end: end,
+                  isExtruding: isExtruding,
+                );
+                merged = true;
+              } else if (isExtruding && l1 < 0.025 && l2 < 0.025) {
+                // Merge tiny sub-0.16mm curved micro-segments for cleaner preview density.
+                currentSegments[currentSegments.length - 1] = GcodeSegment(
+                  start: prev.start,
+                  end: end,
+                  isExtruding: isExtruding,
+                );
+                merged = true;
+              }
+            }
+          }
+        }
+        if (!merged) {
+          currentSegments.add(GcodeSegment(
+            start: start,
+            end: end,
+            isExtruding: isExtruding,
+          ));
+        }
         if (isExtruding) {
           if (end.x < minX) minX = end.x;
           if (end.y < minY) minY = end.y;

@@ -6,11 +6,11 @@
     "url": "https://github.com/grimmdev/RoamForge",
     "source": "github"
   },
-  "version": "1.3.3",
+  "version": "1.3.4",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/grimmdev/roamforge-mcp:1.3.3",
+      "identifier": "ghcr.io/grimmdev/roamforge-mcp:1.3.4",
       "transport": {
         "type": "stdio"
       },

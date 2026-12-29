@@ -10,6 +10,8 @@ import '../drivers/moonraker_driver.dart';
 import '../drivers/printer_driver.dart';
 import '../mcp/mcp_server.dart';
 import '../theme/roamforge_theme.dart';
+import 'catalog/model_catalog_service.dart';
+import 'models/catalog_model.dart';
 import 'models/filament_spool.dart';
 import 'models/gcode_script.dart';
 import 'models/print_history_entry.dart';
@@ -69,6 +71,12 @@ class AppState extends ChangeNotifier {
   static const _kSmtpPassKey = 'rf_smtp_pass';
   static const _kEmailToKey = 'rf_email_to';
   static const _kAutoDeductFilamentKey = 'rf_auto_deduct_filament';
+  static const _kCatalogThingiverseKey = 'rf_cat_thingiverse_token';
+  static const _kCatalogMmfKey = 'rf_cat_mmf_key';
+  static const _kCatalogCultsUserKey = 'rf_cat_cults_user';
+  static const _kCatalogCultsKey = 'rf_cat_cults_key';
+  static const _kCatalogManyfoldUrlKey = 'rf_cat_manyfold_url';
+  static const _kCatalogManyfoldTokenKey = 'rf_cat_manyfold_token';
 
   final HybridEncryptedStore _store;
 
@@ -102,6 +110,13 @@ class AppState extends ChangeNotifier {
   String _smtpPass = '';
   String _emailTo = '';
   bool _autoDeductFilament = false;
+  String _thingiverseToken = '';
+  String _myMiniFactoryKey = '';
+  String _cultsUsername = '';
+  String _cultsApiKey = '';
+  String _manyfoldUrl = '';
+  String _manyfoldToken = '';
+  final List<SavedCatalogModel> _savedCatalogModels = [];
   final Map<String, ConnectionStateStatus> _printerConnections = {};
   Timer? _bgStatusTimer;
   bool _loadingFiles = false;
@@ -229,6 +244,16 @@ class AppState extends ChangeNotifier {
   String get mcpEndpointUrl => _mcpServer.endpointUrl;
   String? get mcpError => _mcpError;
   bool isMcpToolEnabled(String toolName) => _mcpEnabledTools.contains(toolName);
+  CatalogConfig get catalogConfig => CatalogConfig(
+        thingiverseToken: _thingiverseToken,
+        myMiniFactoryKey: _myMiniFactoryKey,
+        cultsUsername: _cultsUsername,
+        cultsApiKey: _cultsApiKey,
+        manyfoldUrl: _manyfoldUrl,
+        manyfoldToken: _manyfoldToken,
+      );
+  List<SavedCatalogModel> get savedCatalogModels =>
+      List.unmodifiable(_savedCatalogModels);
 
   Future<void> init() async {
     if (!_store.isInitialized) {
@@ -315,6 +340,12 @@ class AppState extends ChangeNotifier {
     _emailTo = await _store.readString(_kEmailToKey) ?? '';
     _autoDeductFilament =
         await _store.readBool(_kAutoDeductFilamentKey) ?? false;
+    _thingiverseToken = await _store.readString(_kCatalogThingiverseKey) ?? '';
+    _myMiniFactoryKey = await _store.readString(_kCatalogMmfKey) ?? '';
+    _cultsUsername = await _store.readString(_kCatalogCultsUserKey) ?? '';
+    _cultsApiKey = await _store.readString(_kCatalogCultsKey) ?? '';
+    _manyfoldUrl = await _store.readString(_kCatalogManyfoldUrlKey) ?? '';
+    _manyfoldToken = await _store.readString(_kCatalogManyfoldTokenKey) ?? '';
     unawaited(NotificationService.instance.init());
     _startBackgroundPrinterPolling();
     _mcpPort = await _store.readInt(_kMcpPortKey) ?? 8765;
@@ -1113,6 +1144,43 @@ class AppState extends ChangeNotifier {
     await _store.writeString(_kSmtpUserKey, _smtpUser);
     await _store.writeString(_kSmtpPassKey, _smtpPass);
     await _store.writeString(_kEmailToKey, _emailTo);
+  }
+
+  Future<void> updateCatalogConfig({
+    required String thingiverseToken,
+    required String myMiniFactoryKey,
+    required String cultsUsername,
+    required String cultsApiKey,
+    required String manyfoldUrl,
+    required String manyfoldToken,
+  }) async {
+    _thingiverseToken = thingiverseToken.trim();
+    _myMiniFactoryKey = myMiniFactoryKey.trim();
+    _cultsUsername = cultsUsername.trim();
+    _cultsApiKey = cultsApiKey.trim();
+    _manyfoldUrl = manyfoldUrl.trim();
+    _manyfoldToken = manyfoldToken.trim();
+    notifyListeners();
+    await _store.writeString(_kCatalogThingiverseKey, _thingiverseToken);
+    await _store.writeString(_kCatalogMmfKey, _myMiniFactoryKey);
+    await _store.writeString(_kCatalogCultsUserKey, _cultsUsername);
+    await _store.writeString(_kCatalogCultsKey, _cultsApiKey);
+    await _store.writeString(_kCatalogManyfoldUrlKey, _manyfoldUrl);
+    await _store.writeString(_kCatalogManyfoldTokenKey, _manyfoldToken);
+  }
+
+  void saveCatalogModel(CatalogModelItem item, Uint8List bytes) {
+    _savedCatalogModels.removeWhere((e) => e.item.key == item.key);
+    _savedCatalogModels.insert(
+      0,
+      SavedCatalogModel(item: item, bytes: bytes, savedAt: DateTime.now()),
+    );
+    notifyListeners();
+  }
+
+  void deleteSavedCatalogModel(String key) {
+    _savedCatalogModels.removeWhere((e) => e.item.key == key);
+    notifyListeners();
   }
 
   Future<void> refreshPrintHistory() async {

@@ -234,6 +234,29 @@ class SettingsScreen extends StatelessWidget {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => _showAlertsDialog(context, state),
               ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.storefront_outlined),
+                title: const Text(
+                  'Model Catalog Sources',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  () {
+                    final cfg = state.catalogConfig;
+                    final names = <String>[
+                      'Built-in',
+                      if (cfg.hasThingiverse) 'Thingiverse',
+                      if (cfg.hasMyMiniFactory) 'MyMiniFactory',
+                      if (cfg.hasManyfold) 'Manyfold',
+                      if (cfg.hasCults) 'Cults3D',
+                    ];
+                    return names.join(', ');
+                  }(),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => showCatalogDialog(context, state),
+              ),
             ],
           ),
         ),
@@ -669,6 +692,115 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  static void showCatalogDialog(BuildContext context, AppState state) {
+    final cfg = state.catalogConfig;
+    final tvCtrl = TextEditingController(text: cfg.thingiverseToken);
+    final mmfCtrl = TextEditingController(text: cfg.myMiniFactoryKey);
+    final cultsUserCtrl = TextEditingController(text: cfg.cultsUsername);
+    final cultsKeyCtrl = TextEditingController(text: cfg.cultsApiKey);
+    final mfUrlCtrl = TextEditingController(text: cfg.manyfoldUrl);
+    final mfTokenCtrl = TextEditingController(text: cfg.manyfoldToken);
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Model Catalog Sources'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Built-in calibration models are always available. Add optional official API keys to include more sources in Market.',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: tvCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Thingiverse API Token',
+                    hintText: 'Bearer token from thingiverse.com/apps',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: mmfCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'MyMiniFactory API Key',
+                    hintText: 'Key from myminifactory.com/settings/developer',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: mfUrlCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Manyfold Server URL',
+                    hintText: 'https://models.example.com',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: mfTokenCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Manyfold API Token (optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: cultsUserCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Cults3D Username',
+                    hintText: 'Browse only, opens in browser',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: cultsKeyCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Cults3D API Key',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await state.updateCatalogConfig(
+                thingiverseToken: tvCtrl.text,
+                myMiniFactoryKey: mmfCtrl.text,
+                cultsUsername: cultsUserCtrl.text,
+                cultsApiKey: cultsKeyCtrl.text,
+                manyfoldUrl: mfUrlCtrl.text,
+                manyfoldToken: mfTokenCtrl.text,
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Save'),
+          ),
+        ],
       ),
     );
   }

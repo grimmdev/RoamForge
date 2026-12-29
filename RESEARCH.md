@@ -248,6 +248,28 @@ lib/
    - One-click **Slice → Upload → Print** pipeline.
    - Optional lightweight Docker remote slicing worker so mobile/web clients can slice too.
 4. **Phase 4 — Stock FlashForge LAN Driver**
+
+---
+
+## 8. Planned GPU 3D Viewport (Rust + `wgpu`)
+
+To match Flash Studio / OrcaSlicer 60-120 FPS performance on very large STLs (200k-500k+ triangles) and dense G-code toolpaths across every target platform:
+
+- **Renderer:** Single shared Rust crate using `wgpu`
+  - Windows: DirectX 12 / Vulkan
+  - Linux: Vulkan
+  - macOS: Metal
+  - Android: Vulkan (OpenGL ES fallback)
+  - Web: WebGPU / WebGL2 (compiled to WASM)
+- **Flutter Integration:**
+  - Native (Android, Windows, Linux, macOS): `flutter_rust_bridge` + shared GPU texture rendered directly by Flutter's `Texture` widget (zero pixel copies).
+  - Web: WASM module rendering to an HTML `<canvas>` inside `HtmlElementView`.
+- **Pipeline Advantages:**
+  - Upload STL vertex buffers and G-code segment buffers to GPU VRAM once on load.
+  - Camera orbit/zoom sends only a 64-byte view-projection matrix (no CPU vertex transforms or sorting).
+  - Hardware Z-buffer removes painter's algorithm overlap artifacts and eliminates per-frame depth sorting.
+  - Layer slider simply updates the draw range index (`0..layerOffset[n]`) on the GPU for instant scrubbing.
+- **CI Trade-off:** Adds Rust toolchain and cross-target setup in GitHub Actions (worth tackling as a dedicated `v1.4.0` milestone).
    - Implement `FlashforgeLanDriver` (HTTP `:8898` with Serial + CheckCode, TCP `:8899`).
    - Auto-discovery and graceful feature flags (e.g., hiding macros/console when on stock firmware).
 
