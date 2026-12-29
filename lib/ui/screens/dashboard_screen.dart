@@ -1275,6 +1275,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 DropdownButtonFormField<String>(
+                  menuMaxHeight: 320,
+                  borderRadius: BorderRadius.circular(16),
                   initialValue: selectedMaterial,
                   decoration: const InputDecoration(labelText: 'Material'),
                   items: _slotMaterials
@@ -1286,6 +1288,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String?>(
+                  menuMaxHeight: 320,
+                  borderRadius: BorderRadius.circular(16),
                   initialValue: state.spools.any((s) => s.id == linkedSpoolId)
                       ? linkedSpoolId
                       : null,

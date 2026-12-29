@@ -42,6 +42,8 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/build/
+/android/app/src/main/jniLibs/
 /android/local.properties
 *.apk
 *.aab
@@ -52,3 +54,6 @@ key.properties
 # Windows / Linux local builds
 /windows/flutter/ephemeral/
 /linux/flutter/ephemeral/
+
+# Rust build artifacts
+native/roamforge_renderer/target/

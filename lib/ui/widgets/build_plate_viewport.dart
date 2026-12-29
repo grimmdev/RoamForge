@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../slicer/gcode_parser.dart';
 import '../../slicer/stl_parser.dart';
+import '../../slicer/wgpu_renderer.dart';
 import 'animated_pill_tabs.dart';
 
 /// Interactive pure-Dart 3D build plate viewport (Android, Windows, Linux).
@@ -15,6 +17,7 @@ class BuildPlateViewport extends StatefulWidget {
   final double plateWidth;
   final double plateDepth;
   final StlMesh? mesh;
+  final Uint8List? meshBytes;
   final double meshScale;
   final double meshRotationZDeg;
   final GcodeToolpath? toolpath;
@@ -29,6 +32,7 @@ class BuildPlateViewport extends StatefulWidget {
     this.plateWidth = 220,
     this.plateDepth = 220,
     this.mesh,
+    this.meshBytes,
     this.meshScale = 1.0,
     this.meshRotationZDeg = 0.0,
     this.toolpath,
@@ -207,6 +211,99 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
   final _tpCache = _TpProjectionCache();
   final _wireCache = _WireEdgeCache();
 
+  static bool _savedPreferGpu = true;
+  WgpuRenderer? _gpu;
+  bool _gpuInitTried = false;
+  late bool _preferGpu = _savedPreferGpu;
+  ui.Image? _gpuFrame;
+  Timer? _gpuPollTimer;
+  Uint8List? _gpuStlBytes;
+  GcodeToolpath? _gpuToolpath;
+  bool _gpuShowTravel = false;
+
+  @override
+  void initState() {
+    super.initState();
+  }
+
+  void _ensureGpuInitialized() {
+    if (_gpuInitTried || _gpu != null) return;
+    _gpuInitTried = true;
+    final g = WgpuRenderer.tryCreate(width: 640, height: 400);
+    if (g == null) return;
+    _gpu = g;
+    _gpuPollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final cur = _gpu;
+      if (cur == null || !_preferGpu || !mounted) return;
+      cur.pollFrame().then((img) {
+        if (img == null) return;
+        if (!mounted) {
+          img.dispose();
+          return;
+        }
+        final old = _gpuFrame;
+        setState(() => _gpuFrame = img);
+        old?.dispose();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _gpuPollTimer?.cancel();
+    _gpuFrame?.dispose();
+    _gpu?.dispose();
+    super.dispose();
+  }
+
+  void _syncGpuState({
+    required bool showingPreview,
+    required Color primaryColor,
+    required Color surfaceColor,
+    required Color travelColor,
+    required int targetW,
+    required int targetH,
+  }) {
+    final gpu = _gpu;
+    if (gpu == null) return;
+    if (targetW < 16 || targetH < 16) return;
+
+    if (!identical(widget.meshBytes, _gpuStlBytes)) {
+      _gpuStlBytes = widget.meshBytes;
+      if (widget.meshBytes != null && widget.meshBytes!.isNotEmpty) {
+        gpu.loadStlBinary(widget.meshBytes!);
+      }
+    }
+
+    if (!identical(widget.toolpath, _gpuToolpath) ||
+        widget.showTravelMoves != _gpuShowTravel) {
+      _gpuToolpath = widget.toolpath;
+      _gpuShowTravel = widget.showTravelMoves;
+      if (widget.toolpath != null && widget.toolpath!.layers.isNotEmpty) {
+        gpu.loadGcode(
+          widget.toolpath!,
+          extrudeColor: primaryColor,
+          travelColor: travelColor,
+          showTravel: widget.showTravelMoves,
+        );
+      }
+    }
+
+    gpu.setColors(base: primaryColor, clear: surfaceColor);
+    gpu.setMeshTransform(widget.meshScale, widget.meshRotationZDeg);
+    gpu.setCamera(
+      yaw: _yaw,
+      pitch: _pitch,
+      zoom: _zoom,
+      width: targetW,
+      height: targetH,
+    );
+    gpu.setViewMode(
+      mode: showingPreview ? 2 : (widget.wireframe ? 1 : 0),
+      maxVisibleLayer: widget.maxVisibleLayer,
+    );
+  }
+
   @override
   void didUpdateWidget(covariant BuildPlateViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -216,6 +313,15 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
       _showPreview = true;
     } else if (!newHasTp && oldHasTp) {
       _showPreview = false;
+    }
+    // Forward layer slider scrubs straight to the Rust GPU worker without waiting for post-frame.
+    final gpu = _gpu;
+    if (gpu != null && _preferGpu && oldWidget.maxVisibleLayer != widget.maxVisibleLayer) {
+      final showingPreview = newHasTp && (_showPreview || !(widget.mesh != null && widget.mesh!.triangles.isNotEmpty));
+      gpu.setViewMode(
+        mode: showingPreview ? 2 : (widget.wireframe ? 1 : 0),
+        maxVisibleLayer: widget.maxVisibleLayer,
+      );
     }
   }
 
@@ -233,6 +339,15 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
     final hasToolpath = widget.toolpath != null && widget.toolpath!.layers.isNotEmpty;
     final hasMesh = widget.mesh != null && widget.mesh!.triangles.isNotEmpty;
     final showingPreview = hasToolpath && (_showPreview || !hasMesh);
+    if (!_gpuInitTried) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _ensureGpuInitialized();
+        if (_gpu != null) setState(() {});
+      });
+    }
+    final useGpu = _gpu != null && _preferGpu;
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -240,21 +355,86 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
         aspectRatio: 16 / 10,
         child: LayoutBuilder(
           builder: (ctx, constraints) {
+            // Smooth 0.6x drag LOD while orbiting, crisp full HiDPI when idle.
+            final mult = _isDragging ? 0.6 : dpr;
+            final targetW = (constraints.maxWidth * mult).round().clamp(64, 1920);
+            final targetH = (constraints.maxHeight * mult).round().clamp(64, 1200);
+            if (useGpu) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                _syncGpuState(
+                  showingPreview: showingPreview,
+                  primaryColor: scheme.primary,
+                  surfaceColor: scheme.surfaceContainerLowest,
+                  travelColor: scheme.tertiary.withValues(alpha: 0.45),
+                  targetW: targetW,
+                  targetH: targetH,
+                );
+              });
+            }
             return Stack(
           fit: StackFit.expand,
           children: [
             GestureDetector(
-              onPanStart: (_) => setState(() => _isDragging = true),
-              onPanUpdate: (d) {
-                setState(() {
-                  _yaw += d.delta.dx * 0.01;
-                  _pitch = (_pitch + d.delta.dy * 0.008).clamp(0.12, 1.45);
-                });
+              onPanStart: (_) {
+                _isDragging = true;
+                if (!useGpu) setState(() {});
               },
-              onPanEnd: (_) => setState(() => _isDragging = false),
-              onPanCancel: () => setState(() => _isDragging = false),
+              onPanUpdate: (d) {
+                _yaw += d.delta.dx * 0.01;
+                _pitch = (_pitch + d.delta.dy * 0.008).clamp(0.12, 1.45);
+                if (useGpu) {
+                  // Direct-to-GPU camera update: skips rebuilding the Flutter widget tree on drag ticks!
+                  _gpu!.setCamera(
+                    yaw: _yaw,
+                    pitch: _pitch,
+                    zoom: _zoom,
+                    width: targetW,
+                    height: targetH,
+                  );
+                } else {
+                  setState(() {});
+                }
+              },
+              onPanEnd: (_) {
+                _isDragging = false;
+                if (useGpu) {
+                  final idleW = (constraints.maxWidth * dpr).round().clamp(64, 1920);
+                  final idleH = (constraints.maxHeight * dpr).round().clamp(64, 1200);
+                  _gpu!.setCamera(
+                    yaw: _yaw,
+                    pitch: _pitch,
+                    zoom: _zoom,
+                    width: idleW,
+                    height: idleH,
+                  );
+                } else {
+                  setState(() {});
+                }
+              },
+              onPanCancel: () {
+                _isDragging = false;
+                if (!useGpu) setState(() {});
+              },
               child: RepaintBoundary(
-                child: CustomPaint(
+                child: useGpu
+                    ? (_gpuFrame != null
+                        ? RawImage(
+                            image: _gpuFrame,
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.medium,
+                          )
+                        : ColoredBox(
+                            color: scheme.surfaceContainerLowest,
+                            child: const Center(
+                              child: SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            ),
+                          ))
+                    : CustomPaint(
                   painter: _BuildPlatePainter(
                     plateWidth: widget.plateWidth,
                     plateDepth: widget.plateDepth,
@@ -312,11 +492,12 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  showingPreview
-                      ? 'G-code • Layer ${widget.maxVisibleLayer + 1}/${widget.toolpath!.layers.length}'
-                      : hasMesh
-                          ? '${widget.mesh!.name} • ${widget.mesh!.triangles.length} tris'
-                          : '${widget.plateWidth.round()} × ${widget.plateDepth.round()} mm',
+                  (showingPreview
+                          ? 'G-code • Layer ${widget.maxVisibleLayer + 1}/${widget.toolpath!.layers.length}'
+                          : hasMesh
+                              ? '${widget.mesh!.name} • ${widget.mesh!.triangles.length} tris'
+                              : '${widget.plateWidth.round()} × ${widget.plateDepth.round()} mm') +
+                      ((useGpu && _gpuFrame != null) ? ' • wgpu' : ''),
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 11,
@@ -325,39 +506,73 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                 ),
               ),
             ),
-            if (hasMesh && !showingPreview && widget.onToggleWireframe != null)
-              Positioned(
-                top: 10,
-                right: 10,
-                child: _HudButton(
-                  icon: Icons.grid_4x4_rounded,
-                  tooltip: widget.wireframe ? 'Solid view' : 'Wireframe view',
-                  active: widget.wireframe,
-                  onTap: widget.onToggleWireframe!,
-                ),
+            Positioned(
+              top: 10,
+              right: 10,
+              child: Row(
+                children: [
+                  if (_gpu != null) ...[
+                    _HudButton(
+                      icon: Icons.memory_rounded,
+                      tooltip: _preferGpu ? 'wgpu renderer' : 'Classic 2D renderer',
+                      active: _preferGpu,
+                      onTap: () {
+                        setState(() {
+                          _preferGpu = !_preferGpu;
+                          _BuildPlateViewportState._savedPreferGpu = _preferGpu;
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (hasMesh && !showingPreview && widget.onToggleWireframe != null)
+                    _HudButton(
+                      icon: Icons.grid_4x4_rounded,
+                      tooltip: widget.wireframe ? 'Solid view' : 'Wireframe view',
+                      active: widget.wireframe,
+                      onTap: widget.onToggleWireframe!,
+                    ),
+                  if (showingPreview && widget.onToggleTravel != null)
+                    _HudButton(
+                      icon: Icons.timeline_rounded,
+                      tooltip: widget.showTravelMoves
+                          ? 'Hide travel moves'
+                          : 'Show travel moves',
+                      active: widget.showTravelMoves,
+                      onTap: widget.onToggleTravel!,
+                    ),
+                ],
               ),
-            if (showingPreview && widget.onToggleTravel != null)
-              Positioned(
-                top: 10,
-                right: 10,
-                child: _HudButton(
-                  icon: Icons.timeline_rounded,
-                  tooltip: widget.showTravelMoves ? 'Hide travel moves' : 'Show travel moves',
-                  active: widget.showTravelMoves,
-                  onTap: widget.onToggleTravel!,
-                ),
-              ),
+            ),
             if (hasMesh && hasToolpath)
               Positioned(
                 bottom: 10,
                 left: 10,
-                child: AnimatedPillTabs(
-                  labels: const ['Edit', 'Preview'],
-                  selectedIndex: _showPreview ? 1 : 0,
-                  height: 32,
-                  maxWidth: 168,
-                  onChanged: (i) => setState(() => _showPreview = i == 1),
-                ),
+                child: constraints.maxWidth < 500
+                    ? Row(
+                        children: [
+                          _HudButton(
+                            icon: Icons.view_in_ar_rounded,
+                            tooltip: 'Edit model',
+                            active: !_showPreview,
+                            onTap: () => setState(() => _showPreview = false),
+                          ),
+                          const SizedBox(width: 6),
+                          _HudButton(
+                            icon: Icons.layers_rounded,
+                            tooltip: 'Preview G-code',
+                            active: _showPreview,
+                            onTap: () => setState(() => _showPreview = true),
+                          ),
+                        ],
+                      )
+                    : AnimatedPillTabs(
+                        labels: const ['Edit', 'Preview'],
+                        selectedIndex: _showPreview ? 1 : 0,
+                        height: 32,
+                        maxWidth: 168,
+                        onChanged: (i) => setState(() => _showPreview = i == 1),
+                      ),
               ),
             Positioned(
               bottom: 10,

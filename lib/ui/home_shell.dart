@@ -19,6 +19,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell>
     with SingleTickerProviderStateMixin {
   int _index = 0;
+  final Set<int> _visited = {0};
   late final AnimationController _tabController;
   late final Animation<double> _fadeAnimation;
   late final Animation<Offset> _slideAnimation;
@@ -59,7 +60,10 @@ class _HomeShellState extends State<HomeShell>
 
   void _navigate(int target) {
     if (target == _index) return;
-    setState(() => _index = target);
+    setState(() {
+      _index = target;
+      _visited.add(target);
+    });
     _tabController.forward(from: 0);
   }
 
@@ -114,12 +118,15 @@ class _HomeShellState extends State<HomeShell>
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;
 
-    final activeScreen = switch (_index) {
-      0 => DashboardScreen(onNavigate: _navigate),
-      1 => const ControlScreen(),
-      2 => const FilesSliceScreen(),
-      _ => const ManageScreen(),
-    };
+    final activeScreen = IndexedStack(
+      index: _index,
+      children: [
+        DashboardScreen(onNavigate: _navigate),
+        _visited.contains(1) ? const ControlScreen() : const SizedBox.shrink(),
+        _visited.contains(2) ? const FilesSliceScreen() : const SizedBox.shrink(),
+        _visited.contains(3) ? const ManageScreen() : const SizedBox.shrink(),
+      ],
+    );
 
     final isWindows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 

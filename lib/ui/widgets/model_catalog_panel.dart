@@ -153,21 +153,22 @@ class _ModelCatalogPanelState extends State<ModelCatalogPanel> {
                       child: TextField(
                         controller: _searchCtrl,
                         textInputAction: TextInputAction.search,
+                        onChanged: (_) => setState(() {}),
                         onSubmitted: (_) {
                           setState(() => _showSavedOnly = false);
                           _runSearch();
                         },
                         decoration: InputDecoration(
-                          hintText: 'Search models across configured sources',
+                          hintText: 'Search models...',
                           prefixIcon: const Icon(Icons.search_rounded),
                           isDense: true,
-                          border: const OutlineInputBorder(),
                           suffixIcon: _searchCtrl.text.isEmpty
                               ? null
                               : IconButton(
                                   icon: const Icon(Icons.clear_rounded, size: 18),
                                   onPressed: () {
                                     _searchCtrl.clear();
+                                    setState(() {});
                                     _runSearch();
                                   },
                                 ),
@@ -175,15 +176,15 @@ class _ModelCatalogPanelState extends State<ModelCatalogPanel> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
+                    IconButton.filledTonal(
+                      tooltip: 'Search',
                       onPressed: _loading
                           ? null
                           : () {
                               setState(() => _showSavedOnly = false);
                               _runSearch();
                             },
-                      icon: const Icon(Icons.search_rounded, size: 18),
-                      label: const Text('Search'),
+                      icon: const Icon(Icons.search_rounded, size: 20),
                     ),
                     const SizedBox(width: 4),
                     IconButton(
@@ -311,9 +312,88 @@ class _ModelCatalogPanelState extends State<ModelCatalogPanel> {
             ),
           )
         else if (_loading && !_showSavedOnly)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 32),
-            child: Center(child: CircularProgressIndicator()),
+          LayoutBuilder(
+            builder: (ctx, c) {
+              final cols = c.maxWidth >= 900 ? 3 : (c.maxWidth >= 560 ? 2 : 1);
+              const spacing = 10.0;
+              final itemW = (c.maxWidth - spacing * (cols - 1)) / cols;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (var i = 0; i < cols * 2; i++)
+                    SizedBox(
+                      width: itemW,
+                      child: Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: ColoredBox(
+                                color: scheme.surfaceContainerHighest,
+                                child: const Center(
+                                  child: SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    height: 16,
+                                    width: 68,
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Container(
+                                    height: 14,
+                                    width: double.infinity,
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    height: 12,
+                                    width: itemW * 0.7,
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Container(
+                                    height: 36,
+                                    width: double.infinity,
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           )
         else if (_showSavedOnly && displaySaved.isEmpty)
           Card(

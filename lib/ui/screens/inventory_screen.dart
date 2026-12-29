@@ -385,6 +385,8 @@ class InventoryScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
+                  menuMaxHeight: 320,
+                  borderRadius: BorderRadius.circular(16),
                   initialValue: material,
                   decoration: const InputDecoration(labelText: 'Material'),
                   items: _spoolMaterials

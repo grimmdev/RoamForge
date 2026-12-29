@@ -254,6 +254,8 @@ class PrintersSettingsScreen extends StatelessWidget {
               children: [
                 DropdownButtonFormField<PrinterProtocol>(
                   isExpanded: true,
+                  menuMaxHeight: 320,
+                  borderRadius: BorderRadius.circular(16),
                   initialValue: protocol,
                   decoration: const InputDecoration(labelText: 'Firmware Protocol'),
                   items: PrinterProtocol.values
@@ -276,6 +278,8 @@ class PrintersSettingsScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
+                  menuMaxHeight: 320,
+                  borderRadius: BorderRadius.circular(16),
                   initialValue: selectedModel,
                   decoration: const InputDecoration(labelText: 'Printer Model'),
                   items: _flashforgeModels

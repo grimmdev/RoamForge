@@ -171,16 +171,75 @@ jobs:
           key: pub-android-${{ hashFiles('pubspec.lock') }}
           restore-keys: pub-android-
 
-      - run: flutter pub get
-      - run: flutter build apk --release
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - name: Rename APK artifact
-        run: cp build/app/outputs/flutter-apk/app-release.apk roamforge-android.apk
+      - uses: taiki-e/install-action@cargo-ndk
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/roamforge_renderer/target
+          key: cargo-android-${{ hashFiles('native/roamforge_renderer/Cargo.toml', 'native/roamforge_renderer/Cargo.lock') }}
+          restore-keys: cargo-android-
+
+      - name: Build Rust wgpu renderer for Android
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
+            -o android/app/src/main/jniLibs \
+            build --release --manifest-path native/roamforge_renderer/Cargo.toml
+
+      - name: Fetch Termux proot, libtalloc, and libandroid-shmem for arm64-v8a
+        run: |
+          set -euo pipefail
+          OUT="android/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$OUT" /tmp/termux_debs
+          IDX="$(curl -fsSL https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages)"
+          PROOT_REL="$(printf '%s\n' "$IDX" | awk '/^Package: proot$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}')"
+          TALLOC_REL="$(printf '%s\n' "$IDX" | awk '/^Package: libtalloc$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}')"
+          SHMEM_REL="$(printf '%s\n' "$IDX" | awk '/^Package: libandroid-shmem$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}')"
+          curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${PROOT_REL}" -o /tmp/termux_debs/proot.deb
+          curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${TALLOC_REL}" -o /tmp/termux_debs/libtalloc.deb
+          curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${SHMEM_REL}" -o /tmp/termux_debs/libandroid-shmem.deb
+          mkdir -p /tmp/termux_debs/p_out /tmp/termux_debs/t_out /tmp/termux_debs/s_out
+          (cd /tmp/termux_debs/p_out && ar x ../proot.deb && tar -xf data.tar.*)
+          (cd /tmp/termux_debs/t_out && ar x ../libtalloc.deb && tar -xf data.tar.*)
+          (cd /tmp/termux_debs/s_out && ar x ../libandroid-shmem.deb && tar -xf data.tar.*)
+          cp /tmp/termux_debs/p_out/data/data/com.termux/files/usr/bin/proot "$OUT/libproot.so"
+          cp /tmp/termux_debs/p_out/data/data/com.termux/files/usr/libexec/proot/loader "$OUT/libproot-loader.so"
+          TALLOC_SO="$(find /tmp/termux_debs/t_out/data/data/com.termux/files/usr/lib -name 'libtalloc.so*' -type f | head -n 1)"
+          SHMEM_SO="$(find /tmp/termux_debs/s_out/data/data/com.termux/files/usr/lib -name 'libandroid-shmem.so*' -type f | head -n 1)"
+          test -n "$TALLOC_SO"
+          test -n "$SHMEM_SO"
+          cp "$TALLOC_SO" "$OUT/libtalloc.so"
+          cp "$SHMEM_SO" "$OUT/libandroid-shmem.so"
+          python3 -c '
+          old, new = b"libtalloc.so.2\x00", b"libtalloc.so\x00\x00\x00"
+          for p in ("'"$OUT"'/libproot.so", "'"$OUT"'/libtalloc.so"):
+              b = open(p, "rb").read()
+              assert old in b, f"missing {old!r} in {p}"
+              open(p, "wb").write(b.replace(old, new))
+          '
+          chmod 755 "$OUT/libproot.so" "$OUT/libproot-loader.so" "$OUT/libtalloc.so" "$OUT/libandroid-shmem.so"
+          ls -lh "$OUT"
+
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+
+      - name: Rename split APK artifacts
+        run: |
+          mkdir -p dist-android
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist-android/roamforge-android-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist-android/roamforge-android-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk dist-android/roamforge-android-x86_64.apk
 
       - uses: actions/upload-artifact@v7
         with:
           name: roamforge-android
-          path: roamforge-android.apk
+          path: dist-android/*.apk
 
   build-windows:
     name: Build Windows x64
@@ -201,6 +260,20 @@ jobs:
           path: ~/AppData/Local/Pub/Cache
           key: pub-windows-${{ hashFiles('pubspec.lock') }}
           restore-keys: pub-windows-
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/roamforge_renderer/target
+          key: cargo-windows-${{ hashFiles('native/roamforge_renderer/Cargo.toml', 'native/roamforge_renderer/Cargo.lock') }}
+          restore-keys: cargo-windows-
+
+      - name: Build Rust wgpu renderer for Windows
+        run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
 
       - run: flutter pub get
       - run: flutter build windows --release
@@ -248,8 +321,25 @@ jobs:
           key: pub-linux-${{ hashFiles('pubspec.lock') }}
           restore-keys: pub-linux-
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/roamforge_renderer/target
+          key: cargo-linux-${{ hashFiles('native/roamforge_renderer/Cargo.toml', 'native/roamforge_renderer/Cargo.lock') }}
+          restore-keys: cargo-linux-
+
+      - name: Build Rust wgpu renderer for Linux
+        run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
+
       - run: flutter pub get
       - run: flutter build linux --release
+
+      - name: Bundle Rust wgpu renderer
+        run: cp native/roamforge_renderer/target/release/libroamforge_renderer.so build/linux/x64/release/bundle/libroamforge_renderer.so
 
       - name: Package Linux release archive
         run: tar -czf roamforge-linux-x64.tar.gz -C build/linux/x64/release/bundle .
@@ -279,6 +369,20 @@ jobs:
           key: pub-macos-${{ hashFiles('pubspec.lock') }}
           restore-keys: pub-macos-
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/roamforge_renderer/target
+          key: cargo-macos-${{ hashFiles('native/roamforge_renderer/Cargo.toml', 'native/roamforge_renderer/Cargo.lock') }}
+          restore-keys: cargo-macos-
+
+      - name: Build Rust wgpu renderer for macOS
+        run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
+
       - name: Ensure macOS platform scaffolding
         run: |
           if [ ! -d macos ]; then
@@ -292,6 +396,9 @@ jobs:
 
       - run: flutter pub get
       - run: flutter build macos --release
+
+      - name: Bundle Rust wgpu renderer
+        run: cp native/roamforge_renderer/target/release/libroamforge_renderer.dylib build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/libroamforge_renderer.dylib
 
       - name: Package macOS release zip
         run: |
@@ -323,7 +430,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/roamforge-android.apk
+            dist/roamforge-android-arm64-v8a.apk
+            dist/roamforge-android-armeabi-v7a.apk
+            dist/roamforge-android-x86_64.apk
             dist/roamforge-windows-x64.zip
             dist/roamforge-linux-x64.tar.gz
           generate_release_notes: true

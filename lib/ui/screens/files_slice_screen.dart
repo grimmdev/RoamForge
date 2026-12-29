@@ -58,6 +58,7 @@ class FilesSliceScreen extends StatefulWidget {
 class _FilesSliceScreenState extends State<FilesSliceScreen> {
   _SliceTab _tab = _SliceTab.plate;
   bool _advancedSettings = false;
+  bool _marketVisited = false;
 
   StlMesh? _mesh;
   Uint8List? _meshBytes;
@@ -330,6 +331,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
       plateWidth: plateW,
       plateDepth: plateD,
       mesh: _mesh,
+      meshBytes: _meshBytes,
       meshScale: _meshScale,
       meshRotationZDeg: _meshRotationZ,
       toolpath: _toolpath,
@@ -576,39 +578,70 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             value: _meshRotationZ,
                             onChanged: (v) => setState(() => _meshRotationZ = v),
                           ),
-                          if (_sliceError != null) ...[
-                            const SizedBox(height: 10),
-                            Text(
-                              _sliceError!,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.error,
-                                  ),
-                            ),
-                          ],
-                          if (_sliceLogs.isNotEmpty) ...[
+                          if (_sliceError != null || _sliceLogs.isNotEmpty) ...[
                             const SizedBox(height: 8),
                             ExpansionTile(
                               tilePadding: EdgeInsets.zero,
-                              title: const Text('Slicer Log'),
-                              children: [
-                                Container(
-                                  height: 120,
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: scheme.surfaceContainerLowest,
-                                    borderRadius: BorderRadius.circular(12),
+                              title: Row(
+                                children: [
+                                  if (_sliceError != null) ...[
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      size: 18,
+                                      color: scheme.error,
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Text(
+                                    _sliceError != null
+                                        ? 'Slicer Log (Error)'
+                                        : 'Slicer Log',
+                                    style: _sliceError != null
+                                        ? TextStyle(color: scheme.error)
+                                        : null,
                                   ),
-                                  child: SingleChildScrollView(
-                                    child: Text(
-                                      _sliceLogs.join('\n'),
-                                      style: const TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 11,
+                                ],
+                              ),
+                              children: [
+                                if (_sliceError != null) ...[
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(10),
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    decoration: BoxDecoration(
+                                      color: scheme.errorContainer,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: SelectableText(
+                                      _sliceError!,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: scheme.onErrorContainer,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                                if (_sliceLogs.isNotEmpty)
+                                  Container(
+                                    height: 120,
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerLowest,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: SingleChildScrollView(
+                                      child: SelectableText(
+                                        _sliceLogs.join('\n'),
+                                        style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 11,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
                               ],
                             ),
                           ],
@@ -1088,7 +1121,10 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                       maxWidth: 420,
                       onChanged: (i) {
                         final next = _SliceTab.values[i];
-                        setState(() => _tab = next);
+                        setState(() {
+                          _tab = next;
+                          if (next == _SliceTab.browse) _marketVisited = true;
+                        });
                         if (next == _SliceTab.files &&
                             connected &&
                             !state.loadingFiles) {
@@ -1103,11 +1139,23 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    if (_tab == _SliceTab.files)
-                      ...filesChildren
-                    else if (_tab == _SliceTab.browse)
-                      ModelCatalogPanel(onLoadStl: _loadStlBytes)
-                    else ...[
+                    Offstage(
+                      offstage: _tab != _SliceTab.files,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: filesChildren,
+                      ),
+                    ),
+                    if (_marketVisited)
+                      Offstage(
+                        offstage: _tab != _SliceTab.browse,
+                        child: ModelCatalogPanel(onLoadStl: _loadStlBytes),
+                      ),
+                    Offstage(
+                      offstage: _tab != _SliceTab.plate,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                       viewport,
                       const SizedBox(height: 12),
                       topActionBar,
@@ -1346,7 +1394,9 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                             );
                           },
                         ),
-                    ],
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),

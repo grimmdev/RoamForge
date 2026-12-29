@@ -1,0 +1,15 @@
+[package]
+name = "roamforge_renderer"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-platform wgpu 3D STL and G-code renderer for RoamForge"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytemuck = { version = "1.21", features = ["derive"] }
+glam = "0.29"
+pollster = "0.4"
+wgpu = "24.0"

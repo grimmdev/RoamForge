@@ -45,10 +45,11 @@ RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D 
 
 RoamForge slices using OrcaSlicer so print output stays reliable:
 
-1. **RoamForge Server (Android, Windows, Linux, Web):** Run the Docker setup in [server/README.md](server/README.md) for both the full web UI and built-in slicing. Mobile and desktop apps can point to it under **Slice Settings > Machine & Profile**.
-2. **Local OrcaSlicer (Windows, Linux):** If OrcaSlicer is installed on your computer, RoamForge can use it directly without a server.
+1. **On-device Android slicing (`arm64-v8a`):** Downloads an Ubuntu 24.04 ARM64 runtime and official OrcaSlicer `aarch64` AppImage under bundled `proot` (`~980 MB` after automatic cleanup of apt caches, leftover AppImage, and unused GUI assets). Uses split-per-ABI APKs in releases.
+2. **RoamForge Server (Android, Windows, Linux, macOS, Web):** Run the Docker setup in [server/README.md](server/README.md) for both the full web UI and built-in slicing. Mobile and desktop apps can point to it under **Slice Settings > Machine & Profile**.
+3. **Local OrcaSlicer (Windows, Linux, macOS):** If OrcaSlicer is installed on your computer, RoamForge can use it directly without a server.
 
-You can also open already-sliced G-code files to preview layers and upload them to your printer.
+The build plate viewport uses a cross-platform Rust + `wgpu` GPU 3D renderer on native platforms (with a classic 2D fallback toggle). You can also open already-sliced G-code files to preview layers and upload them to your printer.
 
 ## First Run
 

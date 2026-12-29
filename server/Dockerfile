@@ -48,7 +48,23 @@ RUN set -eux; \
     chmod +x /tmp/orca.AppImage; \
     cd /tmp && ./orca.AppImage --appimage-extract; \
     mv /tmp/squashfs-root /opt/orcaslicer; \
-    rm -f /tmp/orca.AppImage
+    rm -f /tmp/orca.AppImage; \
+    rm -rf \
+      /opt/orcaslicer/resources/hms \
+      /opt/orcaslicer/resources/tools \
+      /opt/orcaslicer/resources/i18n \
+      /opt/orcaslicer/resources/images \
+      /opt/orcaslicer/resources/fonts \
+      /opt/orcaslicer/resources/web \
+      /opt/orcaslicer/resources/textures \
+      /opt/orcaslicer/resources/handy_models \
+      /opt/orcaslicer/resources/calib \
+      /opt/orcaslicer/resources/tooltip \
+      /usr/share/icons \
+      /usr/share/doc \
+      /usr/share/man \
+      /usr/share/info \
+      /usr/share/locale
 
 WORKDIR /app
 COPY requirements.txt .

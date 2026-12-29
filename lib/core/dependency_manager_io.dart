@@ -382,26 +382,39 @@ class DependencyManager extends ChangeNotifier {
   }) async {
     if (Platform.isAndroid) {
       final hasRootfs = await AndroidProotSlicer.isRootfsPresent();
-      final hasAppImage = await (await AndroidProotSlicer.orcaAppImageFile()).exists();
+      final hasOrca = await AndroidProotSlicer.hasOrcaPayload();
       final hasProot = (await AndroidProotSlicer.findProotBinary()) != null;
+      final needsMigrate = await AndroidProotSlicer.needsMigration();
       final arm64Asset = await AndroidProotSlicer.fetchLatestArm64Asset().catchError((_) => null);
-      final ready = hasRootfs && hasAppImage && hasProot;
+      final ready = hasRootfs && hasOrca && hasProot && !needsMigrate;
+      final status = !hasRootfs || !hasOrca || !hasProot
+          ? DependencyStatus.missing
+          : (needsMigrate
+              ? DependencyStatus.updateAvailable
+              : DependencyStatus.installed);
 
       _updateItem(
         DependencyId.orcaSlicerEngine,
         (it) => it.copyWith(
-          status: ready ? DependencyStatus.installed : DependencyStatus.missing,
+          status: status,
           installedVersion: ready
-              ? 'Ubuntu 24.04 + OrcaSlicer ARM64'
-              : (hasRootfs && hasAppImage && !hasProot ? 'Downloaded (needs libproot.so)' : null),
-          latestVersion: arm64Asset?.tag ?? latestTag,
+              ? 'Ubuntu 24.04 + OrcaSlicer ARM64 (v${AndroidProotSlicer.currentRuntimeVersion})'
+              : (needsMigrate
+                  ? 'Runtime update required'
+                  : (hasRootfs && hasOrca && !hasProot
+                      ? 'Downloaded (needs libproot.so)'
+                      : null)),
+          latestVersion: needsMigrate
+              ? 'v${AndroidProotSlicer.currentRuntimeVersion}'
+              : (arm64Asset?.tag ?? latestTag),
           downloadUrl: arm64Asset?.url ?? 'proot://android-arm64',
-          expectedBytes: arm64Asset?.size,
-          description:
-              'Downloads Ubuntu 24.04 ARM64 rootfs + official OrcaSlicer aarch64 AppImage for on-device proot slicing. Self-hosted server/ URL also stays supported.',
-          clearError: hasProot || !hasAppImage,
-          errorMessage: (hasRootfs && hasAppImage && !hasProot)
-              ? 'Add libproot.so + libtalloc.so to android/app/src/main/jniLibs/arm64-v8a/ to execute locally, or use a self-hosted Slice Server URL.'
+          expectedBytes: needsMigrate ? null : arm64Asset?.size,
+          description: needsMigrate
+              ? 'Updates your existing on-device Ubuntu/OrcaSlicer runtime in place and cleans up ~500 MB of temporary apt/AppImage files.'
+              : 'Downloads Ubuntu 24.04 ARM64 rootfs + official OrcaSlicer aarch64 AppImage for on-device proot slicing. Self-hosted server/ URL also stays supported.',
+          clearError: hasProot || !hasOrca,
+          errorMessage: (hasRootfs && hasOrca && !hasProot)
+              ? 'Bundle libproot.so, libproot-loader.so, libtalloc.so, and libandroid-shmem.so in android/app/src/main/jniLibs/arm64-v8a/, or use a self-hosted Slice Server URL.'
               : null,
         ),
       );
@@ -493,16 +506,33 @@ class DependencyManager extends ChangeNotifier {
         ),
       );
       try {
-        final tag = await AndroidProotSlicer.downloadAndSetup(
-          onProgress: (p) => _updateItem(
-            id,
-            (it) => it.copyWith(progress: p),
-          ),
-          onStatus: (msg) => _updateItem(
-            id,
-            (it) => it.copyWith(description: msg),
-          ),
-        );
+        final migrateOnly = await AndroidProotSlicer.needsMigration();
+        String tag;
+        if (migrateOnly) {
+          await AndroidProotSlicer.migrateExisting(
+            onProgress: (p) => _updateItem(
+              id,
+              (it) => it.copyWith(progress: p),
+            ),
+            onStatus: (msg) => _updateItem(
+              id,
+              (it) => it.copyWith(description: msg),
+            ),
+          );
+          tag = await _store.readString(_kOrcaVersionKey) ??
+              'v${AndroidProotSlicer.currentRuntimeVersion}';
+        } else {
+          tag = await AndroidProotSlicer.downloadAndSetup(
+            onProgress: (p) => _updateItem(
+              id,
+              (it) => it.copyWith(progress: p),
+            ),
+            onStatus: (msg) => _updateItem(
+              id,
+              (it) => it.copyWith(description: msg),
+            ),
+          );
+        }
         final hasProot = (await AndroidProotSlicer.findProotBinary()) != null;
         final prefs = await _store.readString(_kOrcaVersionKey);
         if (prefs != tag) {
@@ -512,12 +542,14 @@ class DependencyManager extends ChangeNotifier {
           id,
           (it) => it.copyWith(
             status: hasProot ? DependencyStatus.installed : DependencyStatus.missing,
-            installedVersion: hasProot ? tag : 'Downloaded ($tag, needs libproot.so)',
+            installedVersion: hasProot
+                ? 'Ubuntu 24.04 + OrcaSlicer ARM64 (v${AndroidProotSlicer.currentRuntimeVersion})'
+                : 'Downloaded ($tag, needs libproot.so)',
             progress: 1.0,
             clearError: hasProot,
             errorMessage: hasProot
                 ? null
-                : 'Add libproot.so + libtalloc.so to android/app/src/main/jniLibs/arm64-v8a/ to execute locally, or use a self-hosted Slice Server URL.',
+                : 'Bundle libproot.so, libproot-loader.so, libtalloc.so, and libandroid-shmem.so in android/app/src/main/jniLibs/arm64-v8a/, or use a self-hosted Slice Server URL.',
           ),
         );
       } catch (e) {
@@ -633,8 +665,22 @@ class DependencyManager extends ChangeNotifier {
           final bytes = await archiveFile.readAsBytes();
           final archive = ZipDecoder().decodeBytes(bytes);
           String? exePath;
+          const skippedResourceDirs = [
+            '/resources/hms/',
+            '/resources/tools/',
+            '/resources/i18n/',
+            '/resources/images/',
+            '/resources/fonts/',
+            '/resources/web/',
+            '/resources/textures/',
+            '/resources/handy_models/',
+            '/resources/calib/',
+            '/resources/tooltip/',
+          ];
           for (final entry in archive) {
             if (!entry.isFile) continue;
+            final norm = '/${entry.name.replaceAll('\\', '/')}';
+            if (skippedResourceDirs.any(norm.contains)) continue;
             final outFile = File('${targetDir.path}${Platform.pathSeparator}${entry.name}');
             await outFile.parent.create(recursive: true);
             await outFile.writeAsBytes(entry.content as List<int>);

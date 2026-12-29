@@ -38,3 +38,13 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Bundle the Rust wgpu renderer DLL next to the executable when built.
+set(ROAMFORGE_WGPU_DLL "${CMAKE_SOURCE_DIR}/../native/roamforge_renderer/target/release/roamforge_renderer.dll")
+if(EXISTS "${ROAMFORGE_WGPU_DLL}")
+  add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${ROAMFORGE_WGPU_DLL}"
+      "$<TARGET_FILE_DIR:${BINARY_NAME}>/roamforge_renderer.dll"
+  )
+endif()

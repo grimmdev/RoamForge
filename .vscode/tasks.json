@@ -78,7 +78,7 @@
     {
       "label": "Android: Build & ADB Install APK (Debug)",
       "type": "shell",
-      "command": "flutter build apk --debug; if ($LASTEXITCODE -eq 0) { adb install -r build/app/outputs/flutter-apk/app-debug.apk }",
+      "command": "$abi = (adb shell getprop ro.product.cpu.abi 2>$null | Select-Object -First 1).Trim(); $tp = switch ($abi) { 'arm64-v8a' { 'android-arm64' } 'armeabi-v7a' { 'android-arm' } 'x86_64' { 'android-x64' } default { 'android-arm64' } }; Write-Host \"Detected ABI: $abi -> $tp\"; flutter build apk --debug --target-platform $tp; if ($LASTEXITCODE -eq 0) { adb install -r build/app/outputs/flutter-apk/app-debug.apk }",
       "group": "build",
       "presentation": {
         "reveal": "always",
@@ -89,7 +89,7 @@
     {
       "label": "Android: Build & ADB Install APK (Release)",
       "type": "shell",
-      "command": "flutter build apk --release; if ($LASTEXITCODE -eq 0) { adb install -r build/app/outputs/flutter-apk/app-release.apk }",
+      "command": "$abi = (adb shell getprop ro.product.cpu.abi 2>$null | Select-Object -First 1).Trim(); $tp = switch ($abi) { 'arm64-v8a' { 'android-arm64' } 'armeabi-v7a' { 'android-arm' } 'x86_64' { 'android-x64' } default { 'android-arm64' } }; Write-Host \"Detected ABI: $abi -> $tp\"; flutter build apk --release --target-platform $tp; if ($LASTEXITCODE -eq 0) { adb install -r build/app/outputs/flutter-apk/app-release.apk }",
       "group": "build",
       "presentation": {
         "reveal": "always",
