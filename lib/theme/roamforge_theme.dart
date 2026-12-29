@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Metrolist-inspired Material 3 Expressive theme builder.
 /// Supports dynamic colors (Android Material You), custom seed accents,

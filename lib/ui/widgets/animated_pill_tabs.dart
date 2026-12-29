@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Metrolist-inspired animated sliding pill tab switcher using the active
 /// Material 3 ColorScheme (supports Light, Dark, AMOLED, Dynamic Color, and

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Smooth animated splash overlay matching the native Android `#121216` launch
 /// background, fading and scaling cleanly into the app content.

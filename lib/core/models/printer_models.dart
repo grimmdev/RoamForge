@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Selectable Material icons for saved printers (stored by key, no emojis).
 const Map<String, IconData> kPrinterIconOptions = {
