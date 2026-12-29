@@ -189,10 +189,11 @@ jobs:
           restore-keys: cargo-android-
 
       - name: Build Rust wgpu renderer for Android
+        working-directory: native/roamforge_renderer
         run: |
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
-            -o android/app/src/main/jniLibs \
-            build --release --manifest-path native/roamforge_renderer/Cargo.toml
+            -o ../../android/app/src/main/jniLibs \
+            build --release
 
       - name: Fetch Termux proot, libtalloc, and libandroid-shmem for arm64-v8a
         run: |
