@@ -56,7 +56,7 @@ jobs:
       - run: flutter pub get
       - run: flutter build web --release
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: roamforge-web
           path: build/web
@@ -74,9 +74,9 @@ jobs:
           name: roamforge-web
           path: server/static
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -86,7 +86,7 @@ jobs:
         run: echo "value=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
 
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ steps.owner.outputs.value }}/roamforge-server
           tags: |
@@ -113,9 +113,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -125,7 +125,7 @@ jobs:
         run: echo "value=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
 
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ steps.owner.outputs.value }}/roamforge-mcp
           tags: |
@@ -177,7 +177,7 @@ jobs:
       - name: Rename APK artifact
         run: cp build/app/outputs/flutter-apk/app-release.apk roamforge-android.apk
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: roamforge-android
           path: roamforge-android.apk
@@ -210,7 +210,7 @@ jobs:
         run: |
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "roamforge-windows-x64.zip" -Force
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: roamforge-windows-x64
           path: roamforge-windows-x64.zip
@@ -254,7 +254,7 @@ jobs:
       - name: Package Linux release archive
         run: tar -czf roamforge-linux-x64.tar.gz -C build/linux/x64/release/bundle .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: roamforge-linux-x64
           path: roamforge-linux-x64.tar.gz
@@ -297,7 +297,7 @@ jobs:
         run: |
           ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/roamforge.app roamforge-macos.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: roamforge-macos
           path: roamforge-macos.zip
