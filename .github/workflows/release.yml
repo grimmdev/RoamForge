@@ -200,10 +200,10 @@ jobs:
           set -euo pipefail
           OUT="android/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$OUT" /tmp/termux_debs
-          IDX="$(curl -fsSL https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages)"
-          PROOT_REL="$(printf '%s\n' "$IDX" | awk '/^Package: proot$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}')"
-          TALLOC_REL="$(printf '%s\n' "$IDX" | awk '/^Package: libtalloc$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}')"
-          SHMEM_REL="$(printf '%s\n' "$IDX" | awk '/^Package: libandroid-shmem$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}')"
+          curl -fsSL https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages -o /tmp/termux_debs/Packages
+          PROOT_REL="$(awk '/^Package: proot$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_debs/Packages)"
+          TALLOC_REL="$(awk '/^Package: libtalloc$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_debs/Packages)"
+          SHMEM_REL="$(awk '/^Package: libandroid-shmem$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_debs/Packages)"
           curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${PROOT_REL}" -o /tmp/termux_debs/proot.deb
           curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${TALLOC_REL}" -o /tmp/termux_debs/libtalloc.deb
           curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${SHMEM_REL}" -o /tmp/termux_debs/libandroid-shmem.deb
