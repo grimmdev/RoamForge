@@ -163,6 +163,14 @@ const List<McpToolDef> kMcpTools = [
         'rotation_z_deg': {'type': 'number'},
         'upload': {'type': 'boolean', 'description': 'Upload sliced G-code to the active printer.'},
         'print_now': {'type': 'boolean', 'description': 'Start printing immediately after upload.'},
+        'output_filename': {
+          'type': 'string',
+          'description': 'Optional output G-code filename (e.g. part.gcode) used when uploading.',
+        },
+        'output_path': {
+          'type': 'string',
+          'description': 'Optional local file path on the desktop host to save the sliced G-code.',
+        },
       },
     },
   ),
@@ -624,12 +632,30 @@ class RoamForgeMcpServer {
           ),
         );
 
+        var gcodeFilename = result.gcodeFilename;
+        final requestedOutputName = (args['output_filename'] as String?)?.trim() ?? '';
+        if (requestedOutputName.isNotEmpty) {
+          final base = requestedOutputName.split(RegExp(r'[/\\]')).last.trim();
+          if (base.isNotEmpty) {
+            gcodeFilename = base.toLowerCase().endsWith('.gcode') ? base : '$base.gcode';
+          }
+        }
+
+        final outputPath = (args['output_path'] as String?)?.trim() ?? '';
+        String? savedPath;
+        if (outputPath.isNotEmpty) {
+          final outFile = File(outputPath);
+          await outFile.parent.create(recursive: true);
+          await outFile.writeAsBytes(result.gcodeBytes);
+          savedPath = outFile.path;
+        }
+
         final shouldUpload =
             args['upload'] == true || args['print_now'] == true;
         if (shouldUpload) {
           if (driver == null) throw StateError('No active printer to upload to.');
           await driver.uploadFile(
-            result.gcodeFilename,
+            gcodeFilename,
             result.gcodeBytes,
             startAfterUpload: args['print_now'] == true,
           );
@@ -639,8 +665,9 @@ class RoamForgeMcpServer {
           {
             'type': 'text',
             'text': jsonEncode({
-              'gcode_filename': result.gcodeFilename,
+              'gcode_filename': gcodeFilename,
               'size_bytes': result.gcodeBytes.length,
+              'output_path': ?savedPath,
               'uploaded': shouldUpload,
               'printing': args['print_now'] == true,
             }),

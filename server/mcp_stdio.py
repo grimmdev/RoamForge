@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -18,13 +19,26 @@ PRINTER_URL = os.environ.get("PRINTER_URL", "").strip().rstrip("/")
 SLICE_TIMEOUT_SEC = int(os.environ.get("SLICE_TIMEOUT_SEC", "180"))
 _RAW_TOOLS = os.environ.get(
     "MCP_TOOLS",
-    "server_health,slice_stl,get_printer_status,get_camera_snapshot,manage_filament_slots",
+    ",".join(
+        [
+            "get_server_health",
+            "slice_stl",
+            "upload_gcode",
+            "control_print_job",
+            "manage_gcode_files",
+            "set_temperatures",
+            "control_motion",
+            "get_printer_status",
+            "get_camera_snapshot",
+            "manage_filament_slots",
+        ]
+    ),
 )
 ENABLED_TOOLS = {t.strip() for t in _RAW_TOOLS.split(",") if t.strip()}
 
 TOOLS: list[dict[str, Any]] = [
     {
-        "name": "server_health",
+        "name": "get_server_health",
         "description": "Check RoamForge server status, OrcaSlicer availability, and configured tools.",
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -49,6 +63,67 @@ TOOLS: list[dict[str, Any]] = [
                 "slot_index": {"type": "integer", "description": "0-based slot index"},
                 "material": {"type": "string"},
                 "color_hex": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "upload_gcode",
+        "description": "Upload a base64-encoded G-code file to Moonraker and optionally start printing it.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["filename", "gcode_base64"],
+            "properties": {
+                "filename": {"type": "string"},
+                "gcode_base64": {"type": "string"},
+                "print_now": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "control_print_job",
+        "description": "Start, pause, resume, or cancel a print job on the Moonraker printer.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {"type": "string", "enum": ["start", "pause", "resume", "cancel"]},
+                "filename": {"type": "string", "description": "Required when action is start."},
+            },
+        },
+    },
+    {
+        "name": "manage_gcode_files",
+        "description": "List or delete G-code files stored on the Moonraker printer.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "delete"]},
+                "filename": {"type": "string", "description": "Required when action is delete."},
+            },
+        },
+    },
+    {
+        "name": "set_temperatures",
+        "description": "Set target nozzle and/or bed temperatures in Celsius.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "nozzle": {"type": "number", "description": "Target nozzle temperature in C."},
+                "bed": {"type": "number", "description": "Target bed temperature in C."},
+            },
+        },
+    },
+    {
+        "name": "control_motion",
+        "description": "Home axes (G28) or jog X/Y/Z by a relative distance in millimeters.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "home": {"type": "boolean"},
+                "dx": {"type": "number"},
+                "dy": {"type": "number"},
+                "dz": {"type": "number"},
             },
         },
     },
@@ -78,6 +153,60 @@ def _moonraker_get(path: str) -> dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _moonraker_post_json(path: str, payload: dict[str, Any] | None = None, timeout: int = 10) -> str:
+    if not PRINTER_URL:
+        raise RuntimeError("PRINTER_URL environment variable is not set.")
+    body = json.dumps(payload or {}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{PRINTER_URL}{path}",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8")
+
+
+def _moonraker_gcode(script: str) -> str:
+    return _moonraker_post_json("/printer/gcode/script", {"script": script})
+
+
+def _moonraker_delete(path: str) -> str:
+    if not PRINTER_URL:
+        raise RuntimeError("PRINTER_URL environment variable is not set.")
+    req = urllib.request.Request(f"{PRINTER_URL}{path}", method="DELETE")
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return resp.read().decode("utf-8")
+
+
+def _moonraker_upload_gcode(filename: str, gcode_bytes: bytes, print_now: bool = False) -> str:
+    if not PRINTER_URL:
+        raise RuntimeError("PRINTER_URL environment variable is not set.")
+    safe_name = os.path.basename(filename)
+    if not safe_name.lower().endswith(".gcode"):
+        safe_name = f"{safe_name}.gcode"
+    boundary = f"----RoamForgeBoundary{os.getpid()}"
+    parts = [
+        f"--{boundary}\r\n".encode("utf-8"),
+        b'Content-Disposition: form-data; name="root"\r\n\r\ngcodes\r\n',
+        f"--{boundary}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="print"\r\n\r\n{"true" if print_now else "false"}\r\n'.encode("utf-8"),
+        f"--{boundary}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode("utf-8"),
+        gcode_bytes,
+        f"\r\n--{boundary}--\r\n".encode("utf-8"),
+    ]
+    body = b"".join(parts)
+    req = urllib.request.Request(
+        f"{PRINTER_URL}/server/files/upload",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read().decode("utf-8")
+
+
 def _send(obj: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
@@ -87,7 +216,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> tuple[list[dict[str, A
     if name not in ENABLED_TOOLS:
         raise KeyError(f'Tool "{name}" is disabled.')
 
-    if name == "server_health":
+    if name in ("get_server_health", "server_health"):
         return [
             {
                 "type": "text",
@@ -157,6 +286,74 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> tuple[list[dict[str, A
         with urllib.request.urlopen(req, timeout=10):
             pass
         return [{"type": "text", "text": msg}], False
+
+    if name == "upload_gcode":
+        filename = os.path.basename(str(args.get("filename", "")).strip())
+        gcode_b64 = str(args.get("gcode_base64", "")).strip()
+        if not filename or not gcode_b64:
+            raise ValueError("filename and gcode_base64 are required")
+        gcode_bytes = base64.b64decode(gcode_b64)
+        print_now = bool(args.get("print_now", False))
+        resp_text = _moonraker_upload_gcode(filename, gcode_bytes, print_now=print_now)
+        return [{"type": "text", "text": json.dumps({"uploaded": True, "printing": print_now, "response": resp_text})}], False
+
+    if name == "control_print_job":
+        action = str(args.get("action", "")).strip()
+        if action == "start":
+            fname = str(args.get("filename", "")).strip()
+            if not fname:
+                raise ValueError("filename is required when action is start")
+            _moonraker_post_json(f"/printer/print/start?filename={urllib.parse.quote(fname)}")
+            return [{"type": "text", "text": f"Started print job: {fname}"}], False
+        if action in ("pause", "resume", "cancel"):
+            _moonraker_post_json(f"/printer/print/{action}")
+            return [{"type": "text", "text": f"Print job {action} command sent."}], False
+        raise ValueError(f"Invalid control_print_job action: {action}")
+
+    if name == "manage_gcode_files":
+        action = str(args.get("action", "list")).strip()
+        if action == "list":
+            data = _moonraker_get("/server/files/list?root=gcodes")
+            return [{"type": "text", "text": json.dumps(data)}], False
+        if action == "delete":
+            fname = str(args.get("filename", "")).strip()
+            if not fname:
+                raise ValueError("filename is required when action is delete")
+            _moonraker_delete(f"/server/files/gcodes/{urllib.parse.quote(fname)}")
+            return [{"type": "text", "text": f"Deleted G-code file: {fname}"}], False
+        raise ValueError(f"Invalid manage_gcode_files action: {action}")
+
+    if name == "set_temperatures":
+        cmds = []
+        if args.get("nozzle") is not None:
+            cmds.append(f"M104 S{int(round(float(args['nozzle'])))}")
+        if args.get("bed") is not None:
+            cmds.append(f"M140 S{int(round(float(args['bed'])))}")
+        if not cmds:
+            raise ValueError("Provide nozzle and/or bed target temperature.")
+        _moonraker_gcode("\n".join(cmds))
+        return [{"type": "text", "text": f"Temperatures updated: {', '.join(cmds)}"}], False
+
+    if name == "control_motion":
+        cmds = []
+        if args.get("home") is True:
+            cmds.append("G28")
+        dx = float(args.get("dx") or 0)
+        dy = float(args.get("dy") or 0)
+        dz = float(args.get("dz") or 0)
+        if dx != 0 or dy != 0 or dz != 0:
+            moves = []
+            if dx != 0:
+                moves.append(f"X{dx}")
+            if dy != 0:
+                moves.append(f"Y{dy}")
+            if dz != 0:
+                moves.append(f"Z{dz}")
+            cmds.extend(["G91", f"G0 {' '.join(moves)} F3000", "G90"])
+        if not cmds:
+            raise ValueError("Provide home=true and/or non-zero dx, dy, dz.")
+        _moonraker_gcode("\n".join(cmds))
+        return [{"type": "text", "text": f"Motion executed: {' ; '.join(cmds)}"}], False
 
     if name == "slice_stl":
         return [

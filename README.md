@@ -71,7 +71,7 @@ services:
       - ENABLE_MCP=1
       # - ROAMFORGE_API_KEY=change-me
       # - PRINTER_URL=http://192.168.1.50:7125
-      # - MCP_TOOLS=server_health,slice_stl,get_printer_status,get_camera_snapshot
+      # - MCP_TOOLS=get_server_health,slice_stl,get_printer_status,get_camera_snapshot
 ```
 
 Open `http://<server-ip>:8088` after starting it. For all environment variables and API details, see [server/README.md](server/README.md).

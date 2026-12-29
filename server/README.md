@@ -23,7 +23,7 @@ services:
       # Optional: Moonraker URL for MCP printer status and camera snapshots
       # - PRINTER_URL=http://192.168.1.50:7125
       # Optional: comma-separated list of enabled MCP tools
-      # - MCP_TOOLS=server_health,slice_stl,get_printer_status,get_camera_snapshot
+      # - MCP_TOOLS=get_server_health,slice_stl,get_printer_status,get_camera_snapshot
 ```
 
 Open `http://<server-ip>:8088` in your browser for the full web UI, or check the API status with:
@@ -52,7 +52,7 @@ docker run -d \
 | `ROAMFORGE_API_KEY` | *(empty)* | When set, `/slice` and `/mcp` require this key via `X-API-Key` or `Authorization: Bearer <key>`. |
 | `ENABLE_MCP` | `1` | Enables the `POST /mcp` JSON-RPC endpoint (`1` on, `0` off). |
 | `PRINTER_URL` | *(empty)* | Moonraker base URL (for example `http://192.168.1.50:7125`) used by MCP printer status and camera tools. |
-| `MCP_TOOLS` | `server_health,slice_stl,get_printer_status,get_camera_snapshot` | Comma-separated allowlist of MCP tools exposed by `/mcp`. |
+| `MCP_TOOLS` | `get_server_health,slice_stl,get_printer_status,get_camera_snapshot` | Comma-separated allowlist of MCP tools exposed by `/mcp`. |
 | `ORCA_SLICER_BIN` | `/opt/orcaslicer/AppRun` | Path to the OrcaSlicer executable inside the container. |
 
 ## Connect Desktop or Mobile Apps
