@@ -50,6 +50,8 @@ app.*.map.json
 *.jks
 *.keystore
 key.properties
+SIGNING_BACKUP.local.txt
+*.local.txt
 
 # Windows / Linux local builds
 /windows/flutter/ephemeral/

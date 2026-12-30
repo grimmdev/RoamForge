@@ -1,4 +1,4 @@
-package com.roamforge.roamforge
+package io.loperlabs.roamforge
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
