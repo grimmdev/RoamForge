@@ -395,6 +395,11 @@ jobs:
           open(p, "w", encoding="utf-8").write(s.replace("-lopencv_world", f"-Wl,--start-group {libs} -Wl,--end-group"))
           '
           fi
+          cmake --build _orca_build_android --target libslic3r libslic3r_cgal
+          # Strip CGAL's .debug_gdb_scripts section so NDK 30 ld.lld does not fail with "string is not null terminated"
+          OBJCOPY="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy"
+          "$OBJCOPY" --remove-section=.debug_gdb_scripts _orca_build_android/src/libslic3r/liblibslic3r_cgal.a || true
+          "$OBJCOPY" --remove-section=.debug_gdb_scripts _orca_build_android/src/libslic3r/liblibslic3r.a || true
           cmake --build _orca_build_android --target roamforge_slicer_ffi
           STRIP="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           cp _orca_build_android/libroamforge_slicer.so dist-slicer-android/
