@@ -291,6 +291,19 @@ OrcaSlicer's upstream `CMakeLists.txt` supports compiling its C++ slicing engine
 
 **Local test workspace:** `P:\Repositories\Apps\_orca_headless` (kept outside the RoamForge repository).
 
+### Future Proposals: `wgpu` Renderer
+
+1. **Zero-copy `Flutter Texture` plugin (all native platforms):**
+   - Replace the `copy_texture_to_buffer` -> `memcpy` -> `ui.decodeImageFromPixels` CPU readback round-trip with a shared GPU texture exposed through Flutter's `Texture` widget:
+     - Windows: D3D11 / DXGI shared texture
+     - Android: `AHardwareBuffer` / `SurfaceTexture`
+     - Linux: EGL / DMA-BUF
+     - macOS / iOS: Metal / `IOSurface`
+   - Keeps full frame rendering strictly on the GPU with zero PCIe/RAM copy overhead during orbiting or layer scrubbing.
+2. **iOS & Web `wgpu` targets:**
+   - **iOS:** compile `native/roamforge_renderer` as a `staticlib` XCFramework (`aarch64-apple-ios` + simulator slice) and load via `DynamicLibrary.process()`.
+   - **Web:** compile a `wasm-pack` / WebGPU build (`native/roamforge_renderer/pkg/`, gitignored) with a JS interop bridge so browsers can use the same `wgpu` shaders when WebGPU is available, falling back to the pure-Dart Canvas + isolate projection path otherwise.
+
 ---
 
 ## 10. Sources & References

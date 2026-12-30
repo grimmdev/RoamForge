@@ -634,6 +634,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "pollster",
+ "rustc-hash",
  "wgpu",
 ]
 

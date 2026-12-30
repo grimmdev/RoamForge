@@ -57,6 +57,8 @@ key.properties
 
 # Rust build artifacts
 native/roamforge_renderer/target/
+native/roamforge_renderer/pkg/
+*.xcframework
 
 # Prebuilt native slicer binaries (fetched from slicer-core-v1 in CI)
 native/roamforge_slicer/prebuilt/
