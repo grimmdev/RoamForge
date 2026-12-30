@@ -360,7 +360,6 @@ jobs:
           set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
           target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
           target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
-          target_link_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_PREFIX_PATH}/lib")
           target_link_options(roamforge_slicer_ffi PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
           """
           open(p, "w", encoding="utf-8").write(s)
