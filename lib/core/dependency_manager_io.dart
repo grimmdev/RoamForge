@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../slicer/android_proot_slicer.dart';
+import '../slicer/native_slicer.dart';
 import 'security/hybrid_encrypted_store.dart';
 
 enum DependencyId {
@@ -381,6 +382,20 @@ class DependencyManager extends ChangeNotifier {
     String? fetchError,
   }) async {
     if (Platform.isAndroid) {
+      if (NativeSlicer.isAvailable()) {
+        _updateItem(
+          DependencyId.orcaSlicerEngine,
+          (it) => it.copyWith(
+            status: DependencyStatus.installed,
+            installedVersion: 'Built-in OrcaSlicer core (libslic3r)',
+            latestVersion: 'Built-in',
+            description:
+                'Native headless OrcaSlicer core is bundled directly in this APK (~22 MB). No Ubuntu, proot, or extra downloads needed.',
+            clearError: true,
+          ),
+        );
+        return;
+      }
       final hasRootfs = await AndroidProotSlicer.isRootfsPresent();
       final hasOrca = await AndroidProotSlicer.hasOrcaPayload();
       final hasProot = (await AndroidProotSlicer.findProotBinary()) != null;

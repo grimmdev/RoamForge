@@ -48,3 +48,15 @@ if(EXISTS "${ROAMFORGE_WGPU_DLL}")
       "$<TARGET_FILE_DIR:${BINARY_NAME}>/roamforge_renderer.dll"
   )
 endif()
+
+# Bundle the headless OrcaSlicer (libslic3r) DLL + runtime deps when present.
+set(ROAMFORGE_SLICER_DIR "${CMAKE_SOURCE_DIR}/../native/roamforge_slicer/prebuilt/windows-x64")
+foreach(SLICER_DLL roamforge_slicer.dll libgmp-10.dll libmpfr-4.dll)
+  if(EXISTS "${ROAMFORGE_SLICER_DIR}/${SLICER_DLL}")
+    add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ROAMFORGE_SLICER_DIR}/${SLICER_DLL}"
+        "$<TARGET_FILE_DIR:${BINARY_NAME}>/${SLICER_DLL}"
+    )
+  endif()
+endforeach()

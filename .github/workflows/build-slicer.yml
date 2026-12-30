@@ -1,0 +1,342 @@
+name: Build Headless Slicer Core
+
+on:
+  workflow_dispatch:
+    inputs:
+      orca_ref:
+        description: "OrcaSlicer branch or tag to build libslic3r from"
+        required: false
+        default: "main"
+      release_tag:
+        description: "Persistent release tag to publish prebuilt slicer bundles to"
+        required: false
+        default: "slicer-core-v1"
+  push:
+    branches: [master]
+    paths:
+      - "native/roamforge_slicer/**"
+      - ".github/workflows/build-slicer.yml"
+
+permissions:
+  contents: write
+
+env:
+  ORCA_REF: ${{ github.event.inputs.orca_ref || 'main' }}
+  SLICER_TAG: ${{ github.event.inputs.release_tag || 'slicer-core-v1' }}
+
+jobs:
+  build-slicer-windows:
+    name: Build Windows x64 libslic3r DLL
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cached Windows deps
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: _orca_headless/win_deps
+          key: slicer-win-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
+
+      - name: Build minimal headless deps (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          set "PATH=C:\Strawberry\perl\bin;%PATH%"
+          cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="%CD:\=/%/_orca_headless/win_deps"
+          cmake --build _orca_build_deps --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
+
+      - name: Patch headless CMake guards and build roamforge_slicer.dll
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _orca_headless_src/roamforge_cli | Out-Null
+          Copy-Item -Force native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
+          python -c @"
+          p = '_orca_headless_src/CMakeLists.txt'
+          s = open(p, 'r', encoding='utf-8').read()
+          s = s.replace('find_package(OpenGL REQUIRED)', 'if(SLIC3R_GUI)\nfind_package(OpenGL REQUIRED)', 1)
+          s = s.replace('find_package(glfw3 REQUIRED)', 'find_package(glfw3 REQUIRED)\nendif()', 1)
+          s = s.replace('add_library(pybind11::embed ALIAS pybind11_embed)', 'add_library(pybind11::embed ALIAS pybind11_embed)\nendif()', 1)
+          s = s.replace('string(REGEX REPLACE "^([0-9]+\\\\.[0-9]+)\\\\..*$"', 'if(SLIC3R_GUI)\nstring(REGEX REPLACE "^([0-9]+\\\\.[0-9]+)\\\\..*$"', 1)
+          s = s + '''
+          add_library(roamforge_slicer_ffi SHARED roamforge_cli/roamforge_slicer_ffi.cpp)
+          set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
+          target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
+          target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
+          target_link_options(roamforge_slicer_ffi PRIVATE /OPT:REF /OPT:ICF)
+          '''
+          open(p, 'w', encoding='utf-8').write(s)
+          "@
+          cmd /c "call `"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S _orca_headless_src -B _orca_build_win -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH=%CD:\=/%/_orca_headless/win_deps/usr/local && cmake --build _orca_build_win --target roamforge_slicer_ffi"
+          New-Item -ItemType Directory -Force dist-slicer-win | Out-Null
+          Copy-Item _orca_build_win/roamforge_slicer.dll dist-slicer-win/
+          Copy-Item _orca_headless/win_deps/usr/local/bin/libgmp-10.dll dist-slicer-win/
+          Copy-Item _orca_headless/win_deps/usr/local/bin/libmpfr-4.dll dist-slicer-win/
+          Compress-Archive -Path dist-slicer-win/* -DestinationPath roamforge-slicer-windows-x64.zip -Force
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-slicer-windows-x64
+          path: roamforge-slicer-windows-x64.zip
+
+      - name: Publish Windows slicer bundle to ${{ env.SLICER_TAG }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.SLICER_TAG }}
+          name: "Prebuilt Headless Slicer Core (${{ env.SLICER_TAG }})"
+          prerelease: true
+          files: roamforge-slicer-windows-x64.zip
+
+  build-slicer-linux:
+    name: Build Linux x64 libslic3r SO
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential autoconf automake libtool pkg-config m4 curl libssl-dev libcurl4-openssl-dev zlib1g-dev
+
+      - name: Restore cached Linux deps
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: _orca_headless/linux_deps
+          key: slicer-linux-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
+        run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
+
+      - name: Build minimal headless Linux deps (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/linux_deps"
+          cmake --build _orca_build_deps --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
+
+      - name: Build stripped libroamforge_slicer.so
+        run: |
+          mkdir -p _orca_headless_src/roamforge_cli dist-slicer-linux
+          cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
+          python3 -c '
+          p = "_orca_headless_src/CMakeLists.txt"
+          s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("find_package(OpenGL REQUIRED)", "if(SLIC3R_GUI)\nfind_package(OpenGL REQUIRED)", 1)
+          s = s.replace("find_package(glfw3 REQUIRED)", "find_package(glfw3 REQUIRED)\nendif()", 1)
+          s = s.replace("add_library(pybind11::embed ALIAS pybind11_embed)", "add_library(pybind11::embed ALIAS pybind11_embed)\nendif()", 1)
+          s = s.replace("string(REGEX REPLACE \"^([0-9]+\\\\.[0-9]+)\\\\..*$\"", "if(SLIC3R_GUI)\nstring(REGEX REPLACE \"^([0-9]+\\\\.[0-9]+)\\\\..*$\"", 1)
+          s += """
+          add_library(roamforge_slicer_ffi SHARED roamforge_cli/roamforge_slicer_ffi.cpp)
+          set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
+          target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
+          target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
+          target_link_options(roamforge_slicer_ffi PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+          """
+          open(p, "w", encoding="utf-8").write(s)
+          p2 = "_orca_headless_src/src/CMakeLists.txt"
+          open(p2, "w", encoding="utf-8").write(open(p2, "r", encoding="utf-8").read().replace("if (NOT APPLE)", "if (NOT APPLE AND SLIC3R_GUI)", 1))
+          '
+          cmake -S _orca_headless_src -B _orca_build_linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/linux_deps/usr/local"
+          cmake --build _orca_build_linux --target roamforge_slicer_ffi
+          cp _orca_build_linux/libroamforge_slicer.so dist-slicer-linux/libroamforge_slicer.so
+          strip --strip-all dist-slicer-linux/libroamforge_slicer.so
+          tar -czf roamforge-slicer-linux-x64.tar.gz -C dist-slicer-linux .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-slicer-linux-x64
+          path: roamforge-slicer-linux-x64.tar.gz
+
+      - name: Publish Linux slicer bundle to ${{ env.SLICER_TAG }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.SLICER_TAG }}
+          name: "Prebuilt Headless Slicer Core (${{ env.SLICER_TAG }})"
+          prerelease: true
+          files: roamforge-slicer-linux-x64.tar.gz
+
+  build-slicer-android:
+    name: Build Android arm64-v8a libslic3r SO
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cached Android arm64 deps
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: _orca_headless/android_deps
+          key: slicer-android-arm64-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
+        run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
+
+      - name: Locate Android NDK and write toolchain wrapper
+        run: |
+          NDK_PATH="$(ls -d ${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/* | sort -V | tail -n 1)"
+          echo "NDK_PATH=$NDK_PATH" >> "$GITHUB_ENV"
+          cat > _orca_headless_src/android_arm64_toolchain.cmake <<EOF
+          set(ANDROID_ABI "arm64-v8a" CACHE STRING "" FORCE)
+          set(ANDROID_PLATFORM "android-26" CACHE STRING "" FORCE)
+          set(ANDROID_STL "c++_shared" CACHE STRING "" FORCE)
+          include("${NDK_PATH}/build/cmake/android.toolchain.cmake")
+          EOF
+
+      - name: Build Android arm64 deps & fetch Termux GMP/MPFR/OpenSSL/CURL (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build binutils xz-utils python3
+          DEST="$PWD/_orca_headless/android_deps/usr/local"
+          mkdir -p "$DEST/include" "$DEST/lib" /tmp/termux_slicer
+          curl -fsSL https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages -o /tmp/termux_slicer/Packages
+          for pkg in libgmp libmpfr openssl libcurl; do
+            REL="$(awk -v p="$pkg" '$0=="Package: "p{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_slicer/Packages)"
+            curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${REL}" -o "/tmp/termux_slicer/${pkg}.deb"
+            mkdir -p "/tmp/termux_slicer/${pkg}_out"
+            (cd "/tmp/termux_slicer/${pkg}_out" && ar x "../${pkg}.deb" && tar -xf data.tar.*)
+            cp -r "/tmp/termux_slicer/${pkg}_out/data/data/com.termux/files/usr/include/"* "$DEST/include/" 2>/dev/null || true
+            cp -f "/tmp/termux_slicer/${pkg}_out/data/data/com.termux/files/usr/lib/"*.so* "$DEST/lib/" 2>/dev/null || true
+          done
+          ln -sf "$DEST/lib/libcrypto.so.4" "$DEST/lib/libcrypto.so" || true
+          ln -sf "$DEST/lib/libssl.so.4" "$DEST/lib/libssl.so" || true
+          cmake -S _orca_headless_src/deps -B _orca_build_android_deps -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
+            -DDESTDIR="$PWD/_orca_headless/android_deps"
+          cmake --build _orca_build_android_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
+
+      - name: Build stripped Android arm64 libroamforge_slicer.so bundle
+        run: |
+          set -euo pipefail
+          DEST="$PWD/_orca_headless/android_deps/usr/local"
+          mkdir -p _orca_headless_src/roamforge_cli dist-slicer-android
+          cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
+          python3 -c '
+          p = "_orca_headless_src/CMakeLists.txt"
+          s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("find_package(OpenGL REQUIRED)", "if(SLIC3R_GUI)\nfind_package(OpenGL REQUIRED)", 1)
+          s = s.replace("find_package(glfw3 REQUIRED)", "find_package(glfw3 REQUIRED)\nendif()", 1)
+          s = s.replace("add_library(pybind11::embed ALIAS pybind11_embed)", "add_library(pybind11::embed ALIAS pybind11_embed)\nendif()", 1)
+          s = s.replace("string(REGEX REPLACE \"^([0-9]+\\\\.[0-9]+)\\\\..*$\"", "if(SLIC3R_GUI)\nstring(REGEX REPLACE \"^([0-9]+\\\\.[0-9]+)\\\\..*$\"", 1)
+          s += """
+          add_library(roamforge_slicer_ffi SHARED roamforge_cli/roamforge_slicer_ffi.cpp)
+          set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
+          target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
+          target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
+          target_link_options(roamforge_slicer_ffi PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+          """
+          open(p, "w", encoding="utf-8").write(s)
+          p2 = "_orca_headless_src/src/CMakeLists.txt"
+          open(p2, "w", encoding="utf-8").write(open(p2, "r", encoding="utf-8").read().replace("if (NOT APPLE)", "if (NOT APPLE AND SLIC3R_GUI)", 1))
+          p3 = "_orca_headless_src/src/libslic3r/CMakeLists.txt"
+          open(p3, "w", encoding="utf-8").write(open(p3, "r", encoding="utf-8").read().replace("set(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")", "if(NOT OpenCASCADE_DIR)\nset(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")\nendif()", 1))
+          '
+          cmake -S _orca_headless_src -B _orca_build_android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+            -DCMAKE_PREFIX_PATH="$DEST" \
+            -DOPENSSL_ROOT_DIR="$DEST" -DOPENSSL_CRYPTO_LIBRARY="$DEST/lib/libcrypto.so" -DOPENSSL_SSL_LIBRARY="$DEST/lib/libssl.so" -DOPENSSL_INCLUDE_DIR="$DEST/include" \
+            -DCURL_LIBRARY="$DEST/lib/libcurl.so" -DCURL_INCLUDE_DIR="$DEST/include" \
+            -DOpenCASCADE_DIR="$DEST/lib/cmake/occt"
+          cmake --build _orca_build_android --target roamforge_slicer_ffi
+          STRIP="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          cp _orca_build_android/libroamforge_slicer.so dist-slicer-android/
+          "$STRIP" --strip-all dist-slicer-android/libroamforge_slicer.so
+          cp "$DEST/lib/libgmp.so" "$DEST/lib/libgmpxx.so" "$DEST/lib/libmpfr.so" dist-slicer-android/
+          cp "$DEST/lib/libcrypto.so.4" dist-slicer-android/libcrypto.so
+          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" dist-slicer-android/
+          "$STRIP" --strip-unneeded dist-slicer-android/libc++_shared.so
+          python3 -c '
+          old, new = b"libcrypto.so.4\x00", b"libcrypto.so\x00\x00\x00"
+          for p in ("dist-slicer-android/libroamforge_slicer.so", "dist-slicer-android/libcrypto.so"):
+              b = open(p, "rb").read()
+              open(p, "wb").write(b.replace(old, new))
+          '
+          ls -lh dist-slicer-android/
+          tar -czf roamforge-slicer-android-arm64-v8a.tar.gz -C dist-slicer-android .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-slicer-android-arm64-v8a
+          path: roamforge-slicer-android-arm64-v8a.tar.gz
+
+      - name: Publish Android slicer bundle to ${{ env.SLICER_TAG }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.SLICER_TAG }}
+          name: "Prebuilt Headless Slicer Core (${{ env.SLICER_TAG }})"
+          prerelease: true
+          files: roamforge-slicer-android-arm64-v8a.tar.gz
+
+  build-slicer-macos:
+    name: Build macOS libslic3r dylib
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: brew install cmake ninja autoconf automake libtool pkg-config
+
+      - name: Restore cached macOS deps
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: _orca_headless/macos_deps
+          key: slicer-macos-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
+        run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
+
+      - name: Build minimal headless macOS deps (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          cmake -S _orca_headless_src/deps -B _orca_build_macos_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/macos_deps"
+          cmake --build _orca_build_macos_deps --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
+
+      - name: Build stripped libroamforge_slicer.dylib
+        run: |
+          mkdir -p _orca_headless_src/roamforge_cli dist-slicer-macos
+          cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
+          python3 -c '
+          p = "_orca_headless_src/CMakeLists.txt"
+          s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("find_package(OpenGL REQUIRED)", "if(SLIC3R_GUI)\nfind_package(OpenGL REQUIRED)", 1)
+          s = s.replace("find_package(glfw3 REQUIRED)", "find_package(glfw3 REQUIRED)\nendif()", 1)
+          s = s.replace("add_library(pybind11::embed ALIAS pybind11_embed)", "add_library(pybind11::embed ALIAS pybind11_embed)\nendif()", 1)
+          s = s.replace("string(REGEX REPLACE \"^([0-9]+\\\\.[0-9]+)\\\\..*$\"", "if(SLIC3R_GUI)\nstring(REGEX REPLACE \"^([0-9]+\\\\.[0-9]+)\\\\..*$\"", 1)
+          s += """
+          add_library(roamforge_slicer_ffi SHARED roamforge_cli/roamforge_slicer_ffi.cpp)
+          set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
+          target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
+          target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
+          target_link_options(roamforge_slicer_ffi PRIVATE -Wl,-dead_strip)
+          """
+          open(p, "w", encoding="utf-8").write(s)
+          '
+          cmake -S _orca_headless_src -B _orca_build_macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/macos_deps/usr/local"
+          cmake --build _orca_build_macos --target roamforge_slicer_ffi
+          cp _orca_build_macos/libroamforge_slicer.dylib dist-slicer-macos/libroamforge_slicer.dylib
+          strip -x dist-slicer-macos/libroamforge_slicer.dylib
+          tar -czf roamforge-slicer-macos.tar.gz -C dist-slicer-macos .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-slicer-macos
+          path: roamforge-slicer-macos.tar.gz
+
+      - name: Publish macOS slicer bundle to ${{ env.SLICER_TAG }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.SLICER_TAG }}
+          name: "Prebuilt Headless Slicer Core (${{ env.SLICER_TAG }})"
+          prerelease: true
+          files: roamforge-slicer-macos.tar.gz

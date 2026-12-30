@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 
 import 'android_proot_slicer.dart';
+import 'native_slicer.dart';
 import 'slicer_service.dart';
 
 Future<SliceResult> sliceLocally({
@@ -14,6 +15,26 @@ Future<SliceResult> sliceLocally({
   String? orcaExecutablePath,
   void Function(String line)? onLog,
 }) async {
+  if (NativeSlicer.isAvailable()) {
+    onLog?.call('Slicing in-process with native OrcaSlicer core (libslic3r)...');
+    final outBytes = await NativeSlicer.sliceStl(
+      filename: filename,
+      modelBytes: modelBytes,
+      machineJson: options.toMachineProfileJson(),
+      processJson: options.toProcessProfileJson(),
+      filamentJson: options.toFilamentProfileJson(),
+      plateWidth: options.plateWidth,
+      plateDepth: options.plateDepth,
+    );
+    final baseName =
+        filename.replaceAll(RegExp(r'\.(stl|3mf)$', caseSensitive: false), '');
+    return SliceResult(
+      gcodeFilename: '${baseName}_sliced.gcode',
+      gcodeBytes: outBytes,
+      engineLog: 'Sliced natively in-process via libslic3r',
+    );
+  }
+
   if (Platform.isAndroid && await AndroidProotSlicer.isInstalled()) {
     final outBytes = await AndroidProotSlicer.sliceWithProot(
       filename: filename,

@@ -275,7 +275,25 @@ To match Flash Studio / OrcaSlicer 60-120 FPS performance on very large STLs (20
 
 ---
 
-## 8. Sources & References
+## 9. Planned Headless OrcaSlicer Core (`SLIC3R_GUI=0`)
+
+OrcaSlicer's upstream `CMakeLists.txt` supports compiling its C++ slicing engine headlessly without wxWidgets, GTK3, WebKitGTK 4.1, Mesa/LLVM, or `xvfb`:
+
+- `-DSLIC3R_GUI=0` (removes GUI/OpenGL/wxWidgets/WebKitGTK/GTK)
+- `-DSLIC3R_CAD=0` (removes OCCT/SolveSpace CAD tab)
+- `-DSLIC3R_OPENVDB=0` (removes OpenVDB SLA hollowing)
+
+**Why this matters:**
+- **Android:** replaces `proot` + Ubuntu 24.04 rootfs + WebKitGTK (~980 MB) with a single native binary/library (~25-50 MB).
+- **iOS:** statically linked XCFramework allows fast, native on-device slicing (no VM/JIT/signing issues).
+- **Windows / Linux / macOS:** ~30-60 MB headless CLI with identical FlashForge output.
+- **Server Docker:** ~80-150 MB container instead of ~1.2 GB.
+
+**Local test workspace:** `P:\Repositories\Apps\_orca_headless` (kept outside the RoamForge repository).
+
+---
+
+## 10. Sources & References
 
 - **Z-Mod (FlashForge AD5M / AD5X Klipper Extension):** <https://github.com/ghzserg/zmod> and <https://zmod.link>
 - **Z-Mod AD5X IFS / AFC Mapping:** <https://github.com/ghzserg/zmod> (AFC / `zmod_afcplus` docs)

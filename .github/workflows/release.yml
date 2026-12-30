@@ -195,39 +195,19 @@ jobs:
             -o ../../android/app/src/main/jniLibs \
             build --release
 
-      - name: Fetch Termux proot, libtalloc, and libandroid-shmem for arm64-v8a
+      - name: Fetch prebuilt headless slicer core (android-arm64-v8a)
         run: |
           set -euo pipefail
           OUT="android/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$OUT" /tmp/termux_debs
-          curl -fsSL https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages -o /tmp/termux_debs/Packages
-          PROOT_REL="$(awk '/^Package: proot$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_debs/Packages)"
-          TALLOC_REL="$(awk '/^Package: libtalloc$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_debs/Packages)"
-          SHMEM_REL="$(awk '/^Package: libandroid-shmem$/{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_debs/Packages)"
-          curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${PROOT_REL}" -o /tmp/termux_debs/proot.deb
-          curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${TALLOC_REL}" -o /tmp/termux_debs/libtalloc.deb
-          curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${SHMEM_REL}" -o /tmp/termux_debs/libandroid-shmem.deb
-          mkdir -p /tmp/termux_debs/p_out /tmp/termux_debs/t_out /tmp/termux_debs/s_out
-          (cd /tmp/termux_debs/p_out && ar x ../proot.deb && tar -xf data.tar.*)
-          (cd /tmp/termux_debs/t_out && ar x ../libtalloc.deb && tar -xf data.tar.*)
-          (cd /tmp/termux_debs/s_out && ar x ../libandroid-shmem.deb && tar -xf data.tar.*)
-          cp /tmp/termux_debs/p_out/data/data/com.termux/files/usr/bin/proot "$OUT/libproot.so"
-          cp /tmp/termux_debs/p_out/data/data/com.termux/files/usr/libexec/proot/loader "$OUT/libproot-loader.so"
-          TALLOC_SO="$(find /tmp/termux_debs/t_out/data/data/com.termux/files/usr/lib -name 'libtalloc.so*' -type f | head -n 1)"
-          SHMEM_SO="$(find /tmp/termux_debs/s_out/data/data/com.termux/files/usr/lib -name 'libandroid-shmem.so*' -type f | head -n 1)"
-          test -n "$TALLOC_SO"
-          test -n "$SHMEM_SO"
-          cp "$TALLOC_SO" "$OUT/libtalloc.so"
-          cp "$SHMEM_SO" "$OUT/libandroid-shmem.so"
-          python3 -c '
-          old, new = b"libtalloc.so.2\x00", b"libtalloc.so\x00\x00\x00"
-          for p in ("'"$OUT"'/libproot.so", "'"$OUT"'/libtalloc.so"):
-              b = open(p, "rb").read()
-              assert old in b, f"missing {old!r} in {p}"
-              open(p, "wb").write(b.replace(old, new))
-          '
-          chmod 755 "$OUT/libproot.so" "$OUT/libproot-loader.so" "$OUT/libtalloc.so" "$OUT/libandroid-shmem.so"
-          ls -lh "$OUT"
+          mkdir -p "$OUT"
+          URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-android-arm64-v8a.tar.gz"
+          if curl -fsSL "$URL" -o /tmp/slicer-android.tar.gz; then
+            tar -xzf /tmp/slicer-android.tar.gz -C "$OUT"
+            chmod 755 "$OUT"/*.so
+            ls -lh "$OUT"
+          else
+            echo "::warning::Prebuilt slicer-core-v1 bundle not found yet; Android release will build without built-in libslic3r."
+          fi
 
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi
@@ -277,6 +257,21 @@ jobs:
 
       - name: Build Rust wgpu renderer for Windows
         run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
+
+      - name: Fetch prebuilt headless slicer core (windows-x64)
+        shell: pwsh
+        run: |
+          $out = "native/roamforge_slicer/prebuilt/windows-x64"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $url = "https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-windows-x64.zip"
+          try {
+            Invoke-WebRequest -Uri $url -OutFile slicer-win.zip -UseBasicParsing
+            Expand-Archive -Path slicer-win.zip -DestinationPath $out -Force
+            Remove-Item slicer-win.zip -Force
+            Get-ChildItem $out
+          } catch {
+            Write-Warning "Prebuilt slicer-core-v1 Windows bundle not found yet; continuing without built-in DLL."
+          }
 
       - run: flutter pub get
       - run: flutter build windows --release
@@ -341,8 +336,16 @@ jobs:
       - run: flutter pub get
       - run: flutter build linux --release
 
-      - name: Bundle Rust wgpu renderer
-        run: cp native/roamforge_renderer/target/release/libroamforge_renderer.so build/linux/x64/release/bundle/libroamforge_renderer.so
+      - name: Bundle Rust wgpu renderer and prebuilt slicer core
+        run: |
+          cp native/roamforge_renderer/target/release/libroamforge_renderer.so build/linux/x64/release/bundle/libroamforge_renderer.so
+          URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-linux-x64.tar.gz"
+          if curl -fsSL "$URL" -o /tmp/slicer-linux.tar.gz; then
+            tar -xzf /tmp/slicer-linux.tar.gz -C build/linux/x64/release/bundle/
+            chmod 755 build/linux/x64/release/bundle/libroamforge_slicer.so || true
+          else
+            echo "::warning::Prebuilt slicer-core-v1 Linux bundle not found yet; continuing without built-in SO."
+          fi
 
       - name: Package Linux release archive
         run: tar -czf roamforge-linux-x64.tar.gz -C build/linux/x64/release/bundle .
@@ -405,8 +408,16 @@ jobs:
       - name: Build macOS release app
         run: flutter build macos --release
 
-      - name: Bundle Rust wgpu renderer into macOS app
-        run: cp native/roamforge_renderer/target/release/libroamforge_renderer.dylib build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/libroamforge_renderer.dylib
+      - name: Bundle Rust wgpu renderer and prebuilt slicer core into macOS app
+        run: |
+          cp native/roamforge_renderer/target/release/libroamforge_renderer.dylib build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/libroamforge_renderer.dylib
+          URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-macos.tar.gz"
+          if curl -fsSL "$URL" -o /tmp/slicer-macos.tar.gz; then
+            tar -xzf /tmp/slicer-macos.tar.gz -C build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/
+            chmod 755 build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/libroamforge_slicer.dylib || true
+          else
+            echo "::warning::Prebuilt slicer-core-v1 macOS bundle not found yet; continuing without built-in dylib."
+          fi
 
       - name: Package macOS release zip
         run: |
