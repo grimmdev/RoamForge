@@ -19,11 +19,6 @@ on:
         description: "Android ABI to build (arm64-v8a, x86_64, armeabi-v7a, or all)"
         required: false
         default: "arm64-v8a"
-  push:
-    branches: [master]
-    paths:
-      - "native/roamforge_slicer/**"
-      - ".github/workflows/build-slicer.yml"
 
 permissions:
   contents: write

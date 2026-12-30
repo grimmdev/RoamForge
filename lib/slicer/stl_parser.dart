@@ -47,13 +47,18 @@ class StlMesh {
   final List<StlTriangle> triangles;
   final Vec3 min;
   final Vec3 max;
+  final int? _triangleCountOverride;
 
   const StlMesh({
     required this.name,
     required this.triangles,
     required this.min,
     required this.max,
-  });
+    int? triangleCountOverride,
+  }) : _triangleCountOverride = triangleCountOverride;
+
+  int get triangleCount => _triangleCountOverride ?? triangles.length;
+  bool get hasGeometry => triangles.isNotEmpty;
 
   Vec3 get size => max - min;
   Vec3 get center => Vec3(
@@ -93,6 +98,60 @@ class StlParser {
       return _parseBinary(bytes, name);
     }
     return _parseAscii(utf8.decode(bytes, allowMalformed: true), name);
+  }
+
+  /// Fast metadata-only parse for binary STLs (zero per-triangle heap objects).
+  /// Used when the Rust wgpu renderer parses the binary STL directly.
+  /// Falls back to full parse for ASCII STLs.
+  static StlMesh parseMetadata(Uint8List bytes, {String name = 'model.stl'}) {
+    if (!_looksBinary(bytes)) {
+      return _parseAscii(utf8.decode(bytes, allowMalformed: true), name);
+    }
+    final bd = ByteData.sublistView(bytes);
+    final triCount = bd.getUint32(80, Endian.little);
+    var minX = double.infinity, minY = double.infinity, minZ = double.infinity;
+    var maxX = double.negativeInfinity,
+        maxY = double.negativeInfinity,
+        maxZ = double.negativeInfinity;
+    var validCount = 0;
+
+    var offset = 84;
+    for (var i = 0; i < triCount && offset + 50 <= bytes.length; i++) {
+      for (var v = 0; v < 3; v++) {
+        final vo = offset + 12 + v * 12;
+        final x = bd.getFloat32(vo, Endian.little);
+        final y = bd.getFloat32(vo + 4, Endian.little);
+        final z = bd.getFloat32(vo + 8, Endian.little);
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
+      }
+      validCount++;
+      offset += 50;
+    }
+
+    if (validCount == 0) {
+      return StlMesh(
+        name: name,
+        triangles: const [],
+        min: const Vec3(0, 0, 0),
+        max: const Vec3(0, 0, 0),
+        triangleCountOverride: 0,
+      );
+    }
+
+    final cx = (minX + maxX) * 0.5;
+    final cy = (minY + maxY) * 0.5;
+    return StlMesh(
+      name: name,
+      triangles: const [],
+      min: Vec3(minX - cx, minY - cy, 0),
+      max: Vec3(maxX - cx, maxY - cy, maxZ - minZ),
+      triangleCountOverride: validCount,
+    );
   }
 
   static bool _looksBinary(Uint8List bytes) {

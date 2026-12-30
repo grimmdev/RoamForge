@@ -21,6 +21,8 @@ class WgpuRenderer {
   }) =>
       -1;
 
+  void setPlateSize(double width, double depth) {}
+
   void setColors({required ui.Color base, required ui.Color clear}) {}
 
   void setMeshTransform(double scale, double rotZDeg) {}

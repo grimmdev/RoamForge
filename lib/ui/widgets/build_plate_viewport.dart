@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -9,6 +10,10 @@ import '../../slicer/gcode_parser.dart';
 import '../../slicer/stl_parser.dart';
 import '../../slicer/wgpu_renderer.dart';
 import 'animated_pill_tabs.dart';
+import 'build_plate_isolate.dart';
+
+StlMesh _parseFullStlTopLevel((Uint8List, String) args) =>
+    StlParser.parse(args.$1, name: args.$2);
 
 /// Interactive pure-Dart 3D build plate viewport (Android, Windows, Linux).
 /// Supports drag-to-orbit, scroll-to-zoom, STL solid/wireframe rendering,
@@ -214,12 +219,44 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
   static bool _savedPreferGpu = true;
   WgpuRenderer? _gpu;
   bool _gpuInitTried = false;
+  bool _gpuInitDone = false;
   late bool _preferGpu = _savedPreferGpu;
   ui.Image? _gpuFrame;
+  ui.Image? _canvasSnapshot;
+  int? _canvasSnapshotKey;
+  bool _canvasSnapshotInFlight = false;
+  StlMesh? _packedMeshSrc;
+  Float32List? _packedMeshCoords;
+  StlMesh? _swFallbackMesh;
+  Uint8List? _swFallbackBytes;
+  bool _swFallbackInFlight = false;
+  ProjectedMeshBuffers? _projectedMesh;
+  int? _projectedMeshKey;
+  bool _projectInFlight = false;
   Timer? _gpuPollTimer;
+  int _gpuPollBudget = 0;
+  int _gpuMinPollTicks = 0;
+  bool _gpuPollInFlight = false;
+  bool _gpuAwaitingFrame = false;
+
+  // Cached last-sent GPU state so idle rebuilds / vertical scrolls do zero FFI work.
   Uint8List? _gpuStlBytes;
   GcodeToolpath? _gpuToolpath;
   bool _gpuShowTravel = false;
+  Color? _gpuPrimaryColor;
+  Color? _gpuSurfaceColor;
+  Color? _gpuTravelColor;
+  double? _gpuScale;
+  double? _gpuRotationZ;
+  double? _gpuYaw;
+  double? _gpuPitch;
+  double? _gpuZoom;
+  int? _gpuTargetW;
+  int? _gpuTargetH;
+  int? _gpuViewMode;
+  int? _gpuMaxVisibleLayer;
+  double? _gpuPlateW;
+  double? _gpuPlateD;
 
   @override
   void initState() {
@@ -227,16 +264,57 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
   }
 
   void _ensureGpuInitialized() {
-    if (_gpuInitTried || _gpu != null) return;
-    _gpuInitTried = true;
+    if (_gpu != null) {
+      _gpuInitDone = true;
+      return;
+    }
     final g = WgpuRenderer.tryCreate(width: 640, height: 400);
+    _gpuInitDone = true;
     if (g == null) return;
     _gpu = g;
-    _gpuPollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      final cur = _gpu;
-      if (cur == null || !_preferGpu || !mounted) return;
-      cur.pollFrame().then((img) {
-        if (img == null) return;
+    _requestGpuPoll();
+  }
+
+  /// Starts the 16 ms frame poll loop only while a GPU update is pending.
+  /// Stops automatically once the rendered frame lands (or the safety budget
+  /// expires), so idle screens spend zero Dart timer / FFI / repaint work.
+  void _requestGpuPoll({int ticks = 60, int minTicks = 0}) {
+    final cur = _gpu;
+    if (cur == null || !_preferGpu || !mounted) return;
+    _gpuAwaitingFrame = true;
+    if (ticks > _gpuPollBudget) _gpuPollBudget = ticks;
+    if (minTicks > _gpuMinPollTicks) _gpuMinPollTicks = minTicks;
+    if (_gpuPollTimer != null) return;
+    _gpuPollTimer = Timer.periodic(const Duration(milliseconds: 16), (timer) {
+      final gpu = _gpu;
+      if (gpu == null || !_preferGpu || !mounted) {
+        timer.cancel();
+        _gpuPollTimer = null;
+        _gpuPollBudget = 0;
+        _gpuMinPollTicks = 0;
+        _gpuAwaitingFrame = false;
+        return;
+      }
+      if (_gpuPollInFlight) return;
+      if (!_gpuAwaitingFrame && _gpuPollBudget <= 0) {
+        timer.cancel();
+        _gpuPollTimer = null;
+        return;
+      }
+      _gpuPollBudget = (_gpuPollBudget - 1).clamp(0, 600);
+      if (_gpuMinPollTicks > 0) _gpuMinPollTicks--;
+      _gpuPollInFlight = true;
+      gpu.pollFrame().then((img) {
+        _gpuPollInFlight = false;
+        if (img == null) {
+          if (_gpuPollBudget <= 0) {
+            _gpuAwaitingFrame = false;
+            _gpuMinPollTicks = 0;
+            _gpuPollTimer?.cancel();
+            _gpuPollTimer = null;
+          }
+          return;
+        }
         if (!mounted) {
           img.dispose();
           return;
@@ -244,16 +322,153 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
         final old = _gpuFrame;
         setState(() => _gpuFrame = img);
         old?.dispose();
+        // After a heavy upload (STL/G-code), keep polling for at least _gpuMinPollTicks
+        // so an older queued frame cannot stop the timer before the new scene renders.
+        if (_gpuMinPollTicks <= 0) {
+          _gpuAwaitingFrame = false;
+          if (_gpuPollBudget > 2) _gpuPollBudget = 2;
+        }
+      }).catchError((_) {
+        _gpuPollInFlight = false;
+        if (_gpuPollBudget <= 0) {
+          _gpuAwaitingFrame = false;
+          _gpuMinPollTicks = 0;
+          _gpuPollTimer?.cancel();
+          _gpuPollTimer = null;
+        }
       });
     });
   }
 
+  void _stopGpuPoll() {
+    _gpuPollTimer?.cancel();
+    _gpuPollTimer = null;
+    _gpuPollBudget = 0;
+    _gpuMinPollTicks = 0;
+    _gpuAwaitingFrame = false;
+  }
+
   @override
   void dispose() {
-    _gpuPollTimer?.cancel();
+    _stopGpuPoll();
     _gpuFrame?.dispose();
+    _canvasSnapshot?.dispose();
     _gpu?.dispose();
     super.dispose();
+  }
+
+  Float32List _packMeshCoords(StlMesh m) {
+    if (identical(_packedMeshSrc, m) && _packedMeshCoords != null) {
+      return _packedMeshCoords!;
+    }
+    final tris = m.triangles;
+    final out = Float32List(tris.length * 9);
+    for (var i = 0; i < tris.length; i++) {
+      final t = tris[i];
+      final b = i * 9;
+      out[b] = t.a.x;
+      out[b + 1] = t.a.y;
+      out[b + 2] = t.a.z;
+      out[b + 3] = t.b.x;
+      out[b + 4] = t.b.y;
+      out[b + 5] = t.b.z;
+      out[b + 6] = t.c.x;
+      out[b + 7] = t.c.y;
+      out[b + 8] = t.c.z;
+    }
+    _packedMeshSrc = m;
+    _packedMeshCoords = out;
+    return out;
+  }
+
+  void _scheduleMeshProjection({
+    required StlMesh mesh,
+    required double logicalW,
+    required double logicalH,
+    required Color primaryColor,
+    required int key,
+  }) {
+    if (_projectInFlight || (_projectedMesh != null && _projectedMeshKey == key)) {
+      return;
+    }
+    if (logicalW <= 0 || logicalH <= 0 || mesh.triangles.isEmpty) return;
+    _projectInFlight = true;
+    final baseSpan = math.max(widget.plateWidth, widget.plateDepth);
+    final scale = (math.min(logicalW, logicalH) * 0.72 / baseSpan) * _zoom;
+    final shadowColor = Color.lerp(Colors.black, primaryColor, 0.28)!;
+    final highlightColor = Color.lerp(primaryColor, Colors.white, 0.22)!;
+    final sr0 = (shadowColor.r * 255.0).round();
+    final sg0 = (shadowColor.g * 255.0).round();
+    final sb0 = (shadowColor.b * 255.0).round();
+    final dr = (highlightColor.r * 255.0).round() - sr0;
+    final dg = (highlightColor.g * 255.0).round() - sg0;
+    final db = (highlightColor.b * 255.0).round() - sb0;
+    final triCoords = _packMeshCoords(mesh);
+
+    projectMeshInBackground(
+      triCoords: triCoords,
+      width: logicalW,
+      height: logicalH,
+      yaw: _yaw,
+      pitch: _pitch,
+      scale: scale,
+      meshScale: widget.meshScale,
+      meshRotationZDeg: widget.meshRotationZDeg,
+      sr0: sr0,
+      sg0: sg0,
+      sb0: sb0,
+      dr: dr,
+      dg: dg,
+      db: db,
+    ).then((buf) {
+      _projectInFlight = false;
+      if (!mounted) return;
+      setState(() {
+        _projectedMesh = buf;
+        _projectedMeshKey = key;
+      });
+    }).catchError((_) {
+      _projectInFlight = false;
+    });
+  }
+
+  void _scheduleCanvasSnapshot({
+    required _BuildPlatePainter painter,
+    required double logicalW,
+    required double logicalH,
+    required int pixelW,
+    required int pixelH,
+    required int key,
+  }) {
+    if (_canvasSnapshotInFlight || (_canvasSnapshot != null && _canvasSnapshotKey == key)) {
+      return;
+    }
+    if (pixelW < 16 || pixelH < 16 || logicalW <= 0 || logicalH <= 0) return;
+    _canvasSnapshotInFlight = true;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final sx = pixelW / logicalW;
+    final sy = pixelH / logicalH;
+    canvas.scale(sx, sy);
+    painter.paint(canvas, Size(logicalW, logicalH));
+    final picture = recorder.endRecording();
+    picture.toImage(pixelW, pixelH).then((img) {
+      picture.dispose();
+      _canvasSnapshotInFlight = false;
+      if (!mounted) {
+        img.dispose();
+        return;
+      }
+      final old = _canvasSnapshot;
+      setState(() {
+        _canvasSnapshot = img;
+        _canvasSnapshotKey = key;
+      });
+      old?.dispose();
+    }).catchError((_) {
+      picture.dispose();
+      _canvasSnapshotInFlight = false;
+    });
   }
 
   void _syncGpuState({
@@ -268,40 +483,103 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
     if (gpu == null) return;
     if (targetW < 16 || targetH < 16) return;
 
+    var dirty = false;
+    var heavyUpload = false;
+
     if (!identical(widget.meshBytes, _gpuStlBytes)) {
       _gpuStlBytes = widget.meshBytes;
       if (widget.meshBytes != null && widget.meshBytes!.isNotEmpty) {
         gpu.loadStlBinary(widget.meshBytes!);
+        dirty = true;
+        heavyUpload = true;
       }
     }
 
     if (!identical(widget.toolpath, _gpuToolpath) ||
-        widget.showTravelMoves != _gpuShowTravel) {
+        widget.showTravelMoves != _gpuShowTravel ||
+        primaryColor != _gpuPrimaryColor ||
+        travelColor != _gpuTravelColor) {
+      final toolpathChanged = !identical(widget.toolpath, _gpuToolpath);
+      final travelOptsChanged =
+          widget.showTravelMoves != _gpuShowTravel ||
+          primaryColor != _gpuPrimaryColor ||
+          travelColor != _gpuTravelColor;
       _gpuToolpath = widget.toolpath;
       _gpuShowTravel = widget.showTravelMoves;
-      if (widget.toolpath != null && widget.toolpath!.layers.isNotEmpty) {
+      _gpuTravelColor = travelColor;
+      if ((toolpathChanged || travelOptsChanged) &&
+          widget.toolpath != null &&
+          widget.toolpath!.layers.isNotEmpty) {
         gpu.loadGcode(
           widget.toolpath!,
           extrudeColor: primaryColor,
           travelColor: travelColor,
           showTravel: widget.showTravelMoves,
         );
+        dirty = true;
+        heavyUpload = true;
       }
     }
 
-    gpu.setColors(base: primaryColor, clear: surfaceColor);
-    gpu.setMeshTransform(widget.meshScale, widget.meshRotationZDeg);
-    gpu.setCamera(
-      yaw: _yaw,
-      pitch: _pitch,
-      zoom: _zoom,
-      width: targetW,
-      height: targetH,
-    );
-    gpu.setViewMode(
-      mode: showingPreview ? 2 : (widget.wireframe ? 1 : 0),
-      maxVisibleLayer: widget.maxVisibleLayer,
-    );
+    if (widget.plateWidth != _gpuPlateW || widget.plateDepth != _gpuPlateD) {
+      _gpuPlateW = widget.plateWidth;
+      _gpuPlateD = widget.plateDepth;
+      gpu.setPlateSize(widget.plateWidth, widget.plateDepth);
+      dirty = true;
+    }
+
+    if (primaryColor != _gpuPrimaryColor || surfaceColor != _gpuSurfaceColor) {
+      _gpuPrimaryColor = primaryColor;
+      _gpuSurfaceColor = surfaceColor;
+      gpu.setColors(base: primaryColor, clear: surfaceColor);
+      dirty = true;
+    }
+
+    if (widget.meshScale != _gpuScale ||
+        widget.meshRotationZDeg != _gpuRotationZ) {
+      _gpuScale = widget.meshScale;
+      _gpuRotationZ = widget.meshRotationZDeg;
+      gpu.setMeshTransform(widget.meshScale, widget.meshRotationZDeg);
+      dirty = true;
+    }
+
+    if (_yaw != _gpuYaw ||
+        _pitch != _gpuPitch ||
+        _zoom != _gpuZoom ||
+        targetW != _gpuTargetW ||
+        targetH != _gpuTargetH) {
+      _gpuYaw = _yaw;
+      _gpuPitch = _pitch;
+      _gpuZoom = _zoom;
+      _gpuTargetW = targetW;
+      _gpuTargetH = targetH;
+      gpu.setCamera(
+        yaw: _yaw,
+        pitch: _pitch,
+        zoom: _zoom,
+        width: targetW,
+        height: targetH,
+      );
+      dirty = true;
+    }
+
+    final mode = showingPreview ? 2 : (widget.wireframe ? 1 : 0);
+    if (mode != _gpuViewMode || widget.maxVisibleLayer != _gpuMaxVisibleLayer) {
+      _gpuViewMode = mode;
+      _gpuMaxVisibleLayer = widget.maxVisibleLayer;
+      gpu.setViewMode(
+        mode: mode,
+        maxVisibleLayer: widget.maxVisibleLayer,
+      );
+      dirty = true;
+    }
+
+    if (dirty || _gpuFrame == null) {
+      _requestGpuPoll(
+        ticks: heavyUpload ? 300 : 90,
+        minTicks: heavyUpload ? 60 : 0,
+      );
+    }
   }
 
   @override
@@ -317,11 +595,15 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
     // Forward layer slider scrubs straight to the Rust GPU worker without waiting for post-frame.
     final gpu = _gpu;
     if (gpu != null && _preferGpu && oldWidget.maxVisibleLayer != widget.maxVisibleLayer) {
-      final showingPreview = newHasTp && (_showPreview || !(widget.mesh != null && widget.mesh!.triangles.isNotEmpty));
+      final showingPreview = newHasTp && (_showPreview || !(widget.mesh != null && widget.mesh!.triangleCount > 0));
+      final mode = showingPreview ? 2 : (widget.wireframe ? 1 : 0);
+      _gpuViewMode = mode;
+      _gpuMaxVisibleLayer = widget.maxVisibleLayer;
       gpu.setViewMode(
-        mode: showingPreview ? 2 : (widget.wireframe ? 1 : 0),
+        mode: mode,
         maxVisibleLayer: widget.maxVisibleLayer,
       );
+      _requestGpuPoll();
     }
   }
 
@@ -337,28 +619,142 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final hasToolpath = widget.toolpath != null && widget.toolpath!.layers.isNotEmpty;
-    final hasMesh = widget.mesh != null && widget.mesh!.triangles.isNotEmpty;
+    final hasMesh = widget.mesh != null && widget.mesh!.triangleCount > 0;
     final showingPreview = hasToolpath && (_showPreview || !hasMesh);
     if (!_gpuInitTried) {
+      _gpuInitTried = true;
+      if (WgpuRenderer.isSupported) {
+        // Delay wgpu adapter/device creation until after the tab transition animation settles.
+        Future.delayed(const Duration(milliseconds: 240), () {
+          if (!mounted || _gpu != null) return;
+          _ensureGpuInitialized();
+          if (mounted) setState(() {});
+        });
+      } else {
+        _gpuInitDone = true;
+      }
+    }
+    final awaitingGpuInit = _preferGpu && !_gpuInitDone && WgpuRenderer.isSupported;
+    final useGpu = _gpu != null && _preferGpu;
+    // If the user switched to software Canvas on a metadata-only mesh (fast wgpu load),
+    // lazily parse full triangles in a background isolate once.
+    final activeSwMesh = (widget.mesh != null && widget.mesh!.hasGeometry)
+        ? widget.mesh
+        : (identical(widget.meshBytes, _swFallbackBytes) ? _swFallbackMesh : null);
+    if (!useGpu &&
+        !showingPreview &&
+        widget.mesh != null &&
+        !widget.mesh!.hasGeometry &&
+        widget.meshBytes != null &&
+        widget.meshBytes!.isNotEmpty &&
+        activeSwMesh == null &&
+        !_swFallbackInFlight) {
+      final rawBytes = widget.meshBytes!;
+      final rawName = widget.mesh!.name;
+      _swFallbackInFlight = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _ensureGpuInitialized();
-        if (_gpu != null) setState(() {});
+        Isolate.run(() => _parseFullStlTopLevel((rawBytes, rawName))).then((full) {
+          _swFallbackInFlight = false;
+          if (!mounted) return;
+          setState(() {
+            _swFallbackBytes = rawBytes;
+            _swFallbackMesh = full;
+          });
+        }).catchError((_) {
+          _swFallbackInFlight = false;
+        });
       });
     }
-    final useGpu = _gpu != null && _preferGpu;
     final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
 
     return Card(
-      clipBehavior: Clip.antiAlias,
+      clipBehavior: Clip.hardEdge,
       child: AspectRatio(
         aspectRatio: 16 / 10,
         child: LayoutBuilder(
           builder: (ctx, constraints) {
-            // Smooth 0.6x drag LOD while orbiting, crisp full HiDPI when idle.
-            final mult = _isDragging ? 0.6 : dpr;
-            final targetW = (constraints.maxWidth * mult).round().clamp(64, 1920);
-            final targetH = (constraints.maxHeight * mult).round().clamp(64, 1200);
+            // With hardware 4x MSAA enabled on wgpu, native dpr gives razor-sharp edges
+            // with 2.25x smaller CPU readback than 1.5x SSAA.
+            final mult = _isDragging
+                ? (useGpu ? 0.85 : 0.6)
+                : dpr;
+            final maxW = _isDragging ? 1280 : 1920;
+            final maxH = _isDragging ? 800 : 1200;
+            final targetW = (constraints.maxWidth * mult).round().clamp(64, maxW);
+            final targetH = (constraints.maxHeight * mult).round().clamp(64, maxH);
+            final useSolidMeshIsolate =
+                !useGpu && !showingPreview && !widget.wireframe && !_isDragging && activeSwMesh != null && activeSwMesh.hasGeometry;
+            final isoKey = useSolidMeshIsolate
+                ? Object.hashAll([
+                    activeSwMesh,
+                    _yaw,
+                    _pitch,
+                    _zoom,
+                    widget.meshScale,
+                    widget.meshRotationZDeg,
+                    widget.plateWidth,
+                    widget.plateDepth,
+                    scheme.primary,
+                    constraints.maxWidth.round(),
+                    constraints.maxHeight.round(),
+                  ])
+                : 0;
+            final activeProjected = (useSolidMeshIsolate &&
+                    _projectedMesh != null &&
+                    _projectedMeshKey == isoKey)
+                ? _projectedMesh
+                : null;
+            final swPainter = useGpu
+                ? null
+                : _BuildPlatePainter(
+                    plateWidth: widget.plateWidth,
+                    plateDepth: widget.plateDepth,
+                    yaw: _yaw,
+                    pitch: _pitch,
+                    zoom: _zoom,
+                    mesh: showingPreview ? null : activeSwMesh,
+                    meshScale: widget.meshScale,
+                    meshRotationZDeg: widget.meshRotationZDeg,
+                    toolpath: showingPreview ? widget.toolpath : null,
+                    maxVisibleLayer: widget.maxVisibleLayer,
+                    showTravelMoves: widget.showTravelMoves,
+                    wireframe: widget.wireframe,
+                    isDragging: _isDragging,
+                    tpCache: _tpCache,
+                    wireCache: _wireCache,
+                    projectedMesh: activeProjected,
+                    primaryColor: scheme.primary,
+                    surfaceColor: scheme.surfaceContainerLowest,
+                    gridColor: scheme.outlineVariant.withValues(alpha: 0.45),
+                    plateEdgeColor: scheme.outline,
+                    travelColor: scheme.tertiary.withValues(alpha: 0.45),
+                    mutedExtrusionColor:
+                        Color.lerp(Colors.black, scheme.primary, 0.80)!,
+                  );
+            final snapKey = useGpu
+                ? 0
+                : Object.hashAll([
+                    _yaw,
+                    _pitch,
+                    _zoom,
+                    showingPreview ? null : activeSwMesh,
+                    widget.meshScale,
+                    widget.meshRotationZDeg,
+                    showingPreview ? widget.toolpath : null,
+                    widget.maxVisibleLayer,
+                    widget.showTravelMoves,
+                    widget.wireframe,
+                    widget.plateWidth,
+                    widget.plateDepth,
+                    scheme.primary,
+                    scheme.surfaceContainerLowest,
+                    targetW,
+                    targetH,
+                  ]);
+            final useCanvasSnapshot = !useGpu &&
+                !_isDragging &&
+                _canvasSnapshot != null &&
+                _canvasSnapshotKey == snapKey;
             if (useGpu) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted) return;
@@ -369,6 +765,29 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                   travelColor: scheme.tertiary.withValues(alpha: 0.45),
                   targetW: targetW,
                   targetH: targetH,
+                );
+              });
+            } else if (useSolidMeshIsolate && activeProjected == null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || _isDragging) return;
+                _scheduleMeshProjection(
+                  mesh: activeSwMesh,
+                  logicalW: constraints.maxWidth,
+                  logicalH: constraints.maxHeight,
+                  primaryColor: scheme.primary,
+                  key: isoKey,
+                );
+              });
+            } else if (!_isDragging && !useCanvasSnapshot && swPainter != null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || _isDragging) return;
+                _scheduleCanvasSnapshot(
+                  painter: swPainter,
+                  logicalW: constraints.maxWidth,
+                  logicalH: constraints.maxHeight,
+                  pixelW: targetW,
+                  pixelH: targetH,
+                  key: snapKey,
                 );
               });
             }
@@ -385,6 +804,11 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                 _pitch = (_pitch + d.delta.dy * 0.008).clamp(0.12, 1.45);
                 if (useGpu) {
                   // Direct-to-GPU camera update: skips rebuilding the Flutter widget tree on drag ticks!
+                  _gpuYaw = _yaw;
+                  _gpuPitch = _pitch;
+                  _gpuZoom = _zoom;
+                  _gpuTargetW = targetW;
+                  _gpuTargetH = targetH;
                   _gpu!.setCamera(
                     yaw: _yaw,
                     pitch: _pitch,
@@ -392,6 +816,7 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                     width: targetW,
                     height: targetH,
                   );
+                  _requestGpuPoll();
                 } else {
                   setState(() {});
                 }
@@ -401,6 +826,11 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                 if (useGpu) {
                   final idleW = (constraints.maxWidth * dpr).round().clamp(64, 1920);
                   final idleH = (constraints.maxHeight * dpr).round().clamp(64, 1200);
+                  _gpuYaw = _yaw;
+                  _gpuPitch = _pitch;
+                  _gpuZoom = _zoom;
+                  _gpuTargetW = idleW;
+                  _gpuTargetH = idleH;
                   _gpu!.setCamera(
                     yaw: _yaw,
                     pitch: _pitch,
@@ -408,6 +838,7 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                     width: idleW,
                     height: idleH,
                   );
+                  _requestGpuPoll();
                 } else {
                   setState(() {});
                 }
@@ -417,8 +848,8 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                 if (!useGpu) setState(() {});
               },
               child: RepaintBoundary(
-                child: useGpu
-                    ? (_gpuFrame != null
+                child: (useGpu || awaitingGpuInit)
+                    ? ((useGpu && _gpuFrame != null)
                         ? RawImage(
                             image: _gpuFrame,
                             fit: BoxFit.cover,
@@ -434,32 +865,17 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                               ),
                             ),
                           ))
-                    : CustomPaint(
-                  painter: _BuildPlatePainter(
-                    plateWidth: widget.plateWidth,
-                    plateDepth: widget.plateDepth,
-                    yaw: _yaw,
-                    pitch: _pitch,
-                    zoom: _zoom,
-                    mesh: showingPreview ? null : widget.mesh,
-                    meshScale: widget.meshScale,
-                    meshRotationZDeg: widget.meshRotationZDeg,
-                    toolpath: showingPreview ? widget.toolpath : null,
-                    maxVisibleLayer: widget.maxVisibleLayer,
-                    showTravelMoves: widget.showTravelMoves,
-                    wireframe: widget.wireframe,
-                    isDragging: _isDragging,
-                    tpCache: _tpCache,
-                    wireCache: _wireCache,
-                    primaryColor: scheme.primary,
-                    surfaceColor: scheme.surfaceContainerLowest,
-                    gridColor: scheme.outlineVariant.withValues(alpha: 0.45),
-                    plateEdgeColor: scheme.outline,
-                    travelColor: scheme.tertiary.withValues(alpha: 0.45),
-                    mutedExtrusionColor:
-                        Color.lerp(Colors.black, scheme.primary, 0.80)!,
-                  ),
-                ),
+                    : useCanvasSnapshot
+                        ? RawImage(
+                            image: _canvasSnapshot,
+                            fit: BoxFit.fill,
+                            filterQuality: FilterQuality.low,
+                          )
+                        : CustomPaint(
+                            isComplex: true,
+                            willChange: _isDragging,
+                            painter: swPainter!,
+                          ),
               ),
             ),
             if (!hasMesh && !hasToolpath)
@@ -495,7 +911,7 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                   (showingPreview
                           ? 'G-code • Layer ${widget.maxVisibleLayer + 1}/${widget.toolpath!.layers.length}'
                           : hasMesh
-                              ? '${widget.mesh!.name} • ${widget.mesh!.triangles.length} tris'
+                              ? '${widget.mesh!.name} • ${widget.mesh!.triangleCount} tris'
                               : '${widget.plateWidth.round()} × ${widget.plateDepth.round()} mm') +
                       ((useGpu && _gpuFrame != null) ? ' • wgpu' : ''),
                   style: const TextStyle(
@@ -582,13 +998,17 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
                   _HudButton(
                     icon: Icons.zoom_in_rounded,
                     tooltip: 'Zoom in',
-                    onTap: () => setState(() => _zoom = (_zoom * 1.2).clamp(0.4, 4.0)),
+                    onTap: _zoom >= 4.0 - 1e-6
+                        ? null
+                        : () => setState(() => _zoom = (_zoom * 1.2).clamp(0.4, 4.0)),
                   ),
                   const SizedBox(width: 6),
                   _HudButton(
                     icon: Icons.zoom_out_rounded,
                     tooltip: 'Zoom out',
-                    onTap: () => setState(() => _zoom = (_zoom * 0.82).clamp(0.4, 4.0)),
+                    onTap: _zoom <= 0.4 + 1e-6
+                        ? null
+                        : () => setState(() => _zoom = (_zoom * 0.82).clamp(0.4, 4.0)),
                   ),
                   const SizedBox(width: 6),
                   _HudButton(
@@ -611,7 +1031,7 @@ class _BuildPlateViewportState extends State<BuildPlateViewport> {
 class _HudButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool active;
 
   const _HudButton({
@@ -624,10 +1044,13 @@ class _HudButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final enabled = onTap != null;
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: active ? scheme.primary : Colors.black54,
+        color: !enabled
+            ? Colors.black26
+            : (active ? scheme.primary : Colors.black54),
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           onTap: onTap,
@@ -636,7 +1059,9 @@ class _HudButton extends StatelessWidget {
             padding: const EdgeInsets.all(6),
             child: Icon(
               icon,
-              color: active ? scheme.onPrimary : Colors.white,
+              color: !enabled
+                  ? Colors.white38
+                  : (active ? scheme.onPrimary : Colors.white),
               size: 18,
             ),
           ),
@@ -662,6 +1087,7 @@ class _BuildPlatePainter extends CustomPainter {
   final bool isDragging;
   final _TpProjectionCache tpCache;
   final _WireEdgeCache wireCache;
+  final ProjectedMeshBuffers? projectedMesh;
   final Color primaryColor;
   final Color surfaceColor;
   final Color gridColor;
@@ -685,6 +1111,7 @@ class _BuildPlatePainter extends CustomPainter {
     required this.isDragging,
     required this.tpCache,
     required this.wireCache,
+    this.projectedMesh,
     required this.primaryColor,
     required this.surfaceColor,
     required this.gridColor,
@@ -1050,6 +1477,20 @@ class _BuildPlatePainter extends CustomPainter {
         return;
       }
 
+      final pm = projectedMesh;
+      if (pm != null && !wireframe && !isDragging) {
+        if (pm.triangleCount > 0) {
+          final vertices = ui.Vertices.raw(
+            ui.VertexMode.triangles,
+            pm.positions,
+            colors: pm.colors,
+          );
+          canvas.drawVertices(vertices, BlendMode.dst, Paint());
+        }
+        canvas.restore();
+        return;
+      }
+
       final keyLen = math.sqrt(0.35 * 0.35 + 0.55 * 0.55 + 0.76 * 0.76);
       final kx = -0.35 / keyLen;
       final ky = -0.55 / keyLen;
@@ -1250,6 +1691,7 @@ class _BuildPlatePainter extends CustomPainter {
       old.showTravelMoves != showTravelMoves ||
       old.wireframe != wireframe ||
       old.isDragging != isDragging ||
+      old.projectedMesh != projectedMesh ||
       old.plateWidth != plateWidth ||
       old.plateDepth != plateDepth ||
       old.primaryColor != primaryColor;

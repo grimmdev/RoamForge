@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -103,6 +104,17 @@ typedef _RfAsyncLoadGcodeDart = int Function(
   int layerCount,
 );
 
+typedef _RfAsyncSetPlateC = ffi.Void Function(
+  ffi.Pointer<ffi.Void> ptr,
+  ffi.Float plateW,
+  ffi.Float plateD,
+);
+typedef _RfAsyncSetPlateDart = void Function(
+  ffi.Pointer<ffi.Void> ptr,
+  double plateW,
+  double plateD,
+);
+
 typedef _RfAsyncPollC = ffi.Int64 Function(
   ffi.Pointer<ffi.Void> ptr,
   ffi.Pointer<ffi.Uint32> outW,
@@ -173,6 +185,7 @@ class WgpuRenderer {
   late final _RfAsyncSetXformDart _rfSetXform;
   late final _RfAsyncLoadStlDart _rfLoadStl;
   late final _RfAsyncLoadGcodeDart _rfLoadGcode;
+  late final _RfAsyncSetPlateDart _rfSetPlateSize;
   late final _RfAsyncPollDart _rfPoll;
 
   WgpuRenderer._(this._lib, this._handle)
@@ -191,6 +204,9 @@ class WgpuRenderer {
         _lib.lookupFunction<_RfAsyncLoadStlC, _RfAsyncLoadStlDart>('rf_async_load_stl');
     _rfLoadGcode =
         _lib.lookupFunction<_RfAsyncLoadGcodeC, _RfAsyncLoadGcodeDart>('rf_async_load_gcode');
+    _rfSetPlateSize = _lib.lookupFunction<_RfAsyncSetPlateC, _RfAsyncSetPlateDart>(
+      'rf_async_set_plate_size',
+    );
     _rfPoll = _lib.lookupFunction<_RfAsyncPollC, _RfAsyncPollDart>('rf_async_poll_frame');
   }
 
@@ -295,16 +311,42 @@ class WgpuRenderer {
       final eBuf = ePtr.asTypedList(layers.length);
       final er = extrudeColor.r, eg = extrudeColor.g, eb = extrudeColor.b;
       final tr = travelColor.r, tg = travelColor.g, tb = travelColor.b, ta = travelColor.a;
+      final layerDenom = layers.length > 1 ? (layers.length - 1).toDouble() : 1.0;
       var vi = 0;
       for (var li = 0; li < layers.length; li++) {
+        // Subtle vertical gradient + alternating layer band so stacked layers read clearly.
+        final zFrac = li / layerDenom;
+        final band = (li & 1) == 0 ? 1.0 : 0.90;
+        final baseShade = (0.58 + zFrac * 0.30) * band;
         final segs = layers[li].segments;
         for (var si = 0; si < segs.length; si++) {
           final s = segs[si];
           if (!s.isExtruding && !showTravel) continue;
-          final r = s.isExtruding ? er : tr;
-          final g = s.isExtruding ? eg : tg;
-          final b = s.isExtruding ? eb : tb;
-          final a = s.isExtruding ? 1.0 : ta.clamp(0.0, 0.85);
+          double r, g, b, a;
+          if (s.isExtruding) {
+            final dx = s.end.x - s.start.x;
+            final dy = s.end.y - s.start.y;
+            final lenSq = dx * dx + dy * dy;
+            var dirShade = 1.0;
+            if (lenSq > 1e-6) {
+              // Cheap perpendicular pseudo-normal shaded against a fixed diagonal key light.
+              final inv = 1.0 / math.sqrt(lenSq);
+              final nx = -dy * inv;
+              final ny = dx * inv;
+              final dot = (nx * -0.55 + ny * 0.835).abs();
+              dirShade = 0.72 + dot * 0.40;
+            }
+            final shade = (baseShade * dirShade).clamp(0.32, 1.08);
+            r = (er * shade).clamp(0.0, 1.0);
+            g = (eg * shade).clamp(0.0, 1.0);
+            b = (eb * shade).clamp(0.0, 1.0);
+            a = 1.0;
+          } else {
+            r = tr;
+            g = tg;
+            b = tb;
+            a = ta.clamp(0.0, 0.85);
+          }
           final o = vi * 7;
           vBuf[o] = s.start.x - cx;
           vBuf[o + 1] = s.start.y - cy;
@@ -330,6 +372,11 @@ class WgpuRenderer {
       _NativeAlloc.free(vPtr);
       _NativeAlloc.free(ePtr);
     }
+  }
+
+  void setPlateSize(double width, double depth) {
+    if (_handle.address == 0) return;
+    _rfSetPlateSize(_handle, width, depth);
   }
 
   void setColors({required ui.Color base, required ui.Color clear}) {

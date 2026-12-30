@@ -12,4 +12,5 @@ crate-type = ["cdylib", "rlib"]
 bytemuck = { version = "1.21", features = ["derive"] }
 glam = "0.29"
 pollster = "0.4"
+rustc-hash = "1.1"
 wgpu = "24.0"

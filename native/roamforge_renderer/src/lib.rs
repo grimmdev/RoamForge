@@ -34,20 +34,33 @@ pub enum ViewMode {
     PreviewGcode = 2,
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct RibbonInstance {
+    p0: [f32; 3],
+    p1: [f32; 3],
+}
+
 pub struct RoamForgeRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     mesh_pipeline: wgpu::RenderPipeline,
+    ribbon_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     camera_buf: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    muted_camera_buf: wgpu::Buffer,
+    muted_camera_bind_group: wgpu::BindGroup,
 
     width: u32,
     height: u32,
     color_tex: wgpu::Texture,
     color_view: wgpu::TextureView,
+    msaa_color_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
-    readback_buf: wgpu::Buffer,
+    readback_bufs: [wgpu::Buffer; 2],
+    readback_slot: usize,
+    pending_readback: Option<(usize, std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>)>,
     padded_bytes_per_row: u32,
 
     yaw: f32,
@@ -62,11 +75,13 @@ pub struct RoamForgeRenderer {
 
     grid_buf: wgpu::Buffer,
     grid_vertex_count: u32,
+    grid_dirty: bool,
 
     mesh_buf: Option<wgpu::Buffer>,
     mesh_vertex_count: u32,
     wire_buf: Option<wgpu::Buffer>,
     wire_vertex_count: u32,
+    pending_wire_verts: Option<Vec<MeshVertex>>,
     mesh_scale: f32,
     mesh_rot_z_rad: f32,
 
@@ -118,6 +133,12 @@ impl RoamForgeRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let muted_camera_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Muted Camera Uniform Buffer"),
+            contents: bytemuck::bytes_of(&cam_uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Camera Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -141,11 +162,26 @@ impl RoamForgeRenderer {
             }],
         });
 
+        let muted_camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Muted Camera Bind Group"),
+            layout: &bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: muted_camera_buf.as_entire_binding(),
+            }],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("RoamForge Pipeline Layout"),
             bind_group_layouts: &[&bind_group_layout],
             push_constant_ranges: &[],
         });
+
+        let msaa_state = wgpu::MultisampleState {
+            count: 4,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        };
 
         let mesh_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("STL Solid Pipeline"),
@@ -183,7 +219,48 @@ impl RoamForgeRenderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: msaa_state,
+            multiview: None,
+            cache: None,
+        });
+
+        let ribbon_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("G-Code Instanced Ribbon Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_ribbon"),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<RibbonInstance>() as wgpu::BufferAddress,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                }],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_mesh"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: msaa_state,
             multiview: None,
             cache: None,
         });
@@ -220,31 +297,44 @@ impl RoamForgeRenderer {
                 depth_write_enabled: true,
                 depth_compare: wgpu::CompareFunction::LessEqual,
                 stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: -2,
+                    slope_scale: -1.0,
+                    clamp: 0.0,
+                },
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: msaa_state,
             multiview: None,
             cache: None,
         });
 
-        let (color_tex, color_view, depth_view, readback_buf, padded_bytes_per_row) =
+        let (color_tex, color_view, msaa_color_view, depth_view, readback_bufs, padded_bytes_per_row) =
             Self::create_targets(&device, w, h);
 
-        let (grid_buf, grid_vertex_count) = Self::build_grid_buffer(&device, 220.0, 220.0);
+        let base_color = [0.96, 0.62, 0.50, 1.0];
+        let clear_color = [0.07, 0.06, 0.06, 1.0];
+        let (grid_buf, grid_vertex_count) =
+            Self::build_grid_buffer(&device, 220.0, 220.0, base_color, clear_color);
 
         Ok(Self {
             device,
             queue,
             mesh_pipeline,
+            ribbon_pipeline,
             line_pipeline,
             camera_buf,
             camera_bind_group,
+            muted_camera_buf,
+            muted_camera_bind_group,
             width: w,
             height: h,
             color_tex,
             color_view,
+            msaa_color_view,
             depth_view,
-            readback_buf,
+            readback_bufs,
+            readback_slot: 0,
+            pending_readback: None,
             padded_bytes_per_row,
             yaw: -0.68,
             pitch: 0.58,
@@ -253,14 +343,16 @@ impl RoamForgeRenderer {
             plate_d: 220.0,
             mode: ViewMode::EditSolid,
             max_visible_layer: 0,
-            base_color: [0.96, 0.62, 0.50, 1.0],
-            clear_color: [0.07, 0.06, 0.06, 1.0],
+            base_color,
+            clear_color,
             grid_buf,
             grid_vertex_count,
+            grid_dirty: false,
             mesh_buf: None,
             mesh_vertex_count: 0,
             wire_buf: None,
             wire_vertex_count: 0,
+            pending_wire_verts: None,
             mesh_scale: 1.0,
             mesh_rot_z_rad: 0.0,
             gcode_buf: None,
@@ -274,9 +366,16 @@ impl RoamForgeRenderer {
         device: &wgpu::Device,
         w: u32,
         h: u32,
-    ) -> (wgpu::Texture, wgpu::TextureView, wgpu::TextureView, wgpu::Buffer, u32) {
+    ) -> (
+        wgpu::Texture,
+        wgpu::TextureView,
+        wgpu::TextureView,
+        wgpu::TextureView,
+        [wgpu::Buffer; 2],
+        u32,
+    ) {
         let color_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Color Target"),
+            label: Some("Color Resolve Target"),
             size: wgpu::Extent3d {
                 width: w,
                 height: h,
@@ -291,15 +390,31 @@ impl RoamForgeRenderer {
         });
         let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Depth32Float Target"),
+        let msaa_color_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Color MSAA 4x Target"),
             size: wgpu::Extent3d {
                 width: w,
                 height: h,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: 4,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let msaa_color_view = msaa_color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Depth32Float MSAA 4x Target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 4,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -310,21 +425,70 @@ impl RoamForgeRenderer {
         let unpadded = w * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded = unpadded.div_ceil(align) * align;
-        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Readback Buffer"),
-            size: (padded * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buf_size = (padded * h) as u64;
+        let readback_bufs = [
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Readback Buffer 0"),
+                size: buf_size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Readback Buffer 1"),
+                size: buf_size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+        ];
 
-        (color_tex, color_view, depth_view, readback_buf, padded)
+        (color_tex, color_view, msaa_color_view, depth_view, readback_bufs, padded)
     }
 
-    fn build_grid_buffer(device: &wgpu::Device, plate_w: f32, plate_d: f32) -> (wgpu::Buffer, u32) {
+    fn build_grid_buffer(
+        device: &wgpu::Device,
+        plate_w: f32,
+        plate_d: f32,
+        base_color: [f32; 4],
+        clear_color: [f64; 4],
+    ) -> (wgpu::Buffer, u32) {
         let hw = plate_w * 0.5;
         let hd = plate_d * 0.5;
-        let grid_col = [0.35, 0.30, 0.28, 0.65];
-        let border_col = [0.65, 0.58, 0.54, 0.95];
+        // Derive subtle theme-aligned grid and plate border colors from background + accent.
+        let cr = clear_color[0] as f32;
+        let cg = clear_color[1] as f32;
+        let cb = clear_color[2] as f32;
+        let bg_lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+        let (grid_col, border_col) = if bg_lum < 0.25 {
+            (
+                [
+                    (cr + 0.06 + base_color[0] * 0.08).clamp(0.0, 1.0),
+                    (cg + 0.06 + base_color[1] * 0.08).clamp(0.0, 1.0),
+                    (cb + 0.06 + base_color[2] * 0.08).clamp(0.0, 1.0),
+                    0.55,
+                ],
+                [
+                    (cr + 0.18 + base_color[0] * 0.22).clamp(0.0, 1.0),
+                    (cg + 0.18 + base_color[1] * 0.22).clamp(0.0, 1.0),
+                    (cb + 0.18 + base_color[2] * 0.22).clamp(0.0, 1.0),
+                    0.90,
+                ],
+            )
+        } else {
+            (
+                [
+                    (cr * 0.78 + base_color[0] * 0.08).clamp(0.0, 1.0),
+                    (cg * 0.78 + base_color[1] * 0.08).clamp(0.0, 1.0),
+                    (cb * 0.78 + base_color[2] * 0.08).clamp(0.0, 1.0),
+                    0.45,
+                ],
+                [
+                    (cr * 0.45 + base_color[0] * 0.25).clamp(0.0, 1.0),
+                    (cg * 0.45 + base_color[1] * 0.25).clamp(0.0, 1.0),
+                    (cb * 0.45 + base_color[2] * 0.25).clamp(0.0, 1.0),
+                    0.85,
+                ],
+            )
+        };
         let mut verts = Vec::with_capacity(64);
 
         let steps = 10;
@@ -365,11 +529,14 @@ impl RoamForgeRenderer {
         if nw != self.width || nh != self.height {
             self.width = nw;
             self.height = nh;
-            let (ct, cv, dv, rb, pbr) = Self::create_targets(&self.device, nw, nh);
+            let (ct, cv, mcv, dv, rbs, pbr) = Self::create_targets(&self.device, nw, nh);
             self.color_tex = ct;
             self.color_view = cv;
+            self.msaa_color_view = mcv;
             self.depth_view = dv;
-            self.readback_buf = rb;
+            self.readback_bufs = rbs;
+            self.readback_slot = 0;
+            self.pending_readback = None;
             self.padded_bytes_per_row = pbr;
         }
     }
@@ -379,17 +546,35 @@ impl RoamForgeRenderer {
         self.max_visible_layer = max_visible_layer;
     }
 
+    pub fn set_plate_size(&mut self, plate_w: f32, plate_d: f32) {
+        let nw = plate_w.max(10.0);
+        let nd = plate_d.max(10.0);
+        if (nw - self.plate_w).abs() > 0.01 || (nd - self.plate_d).abs() > 0.01 {
+            self.plate_w = nw;
+            self.plate_d = nd;
+            self.grid_dirty = true;
+        }
+    }
+
     pub fn set_base_color(&mut self, r: f32, g: f32, b: f32, a: f32) {
-        self.base_color = [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a];
+        let next = [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a];
+        if next != self.base_color {
+            self.base_color = next;
+            self.grid_dirty = true;
+        }
     }
 
     pub fn set_clear_color(&mut self, r: f64, g: f64, b: f64, a: f64) {
-        self.clear_color = [
+        let next = [
             srgb_to_linear(r as f32) as f64,
             srgb_to_linear(g as f32) as f64,
             srgb_to_linear(b as f32) as f64,
             a,
         ];
+        if next != self.clear_color {
+            self.clear_color = next;
+            self.grid_dirty = true;
+        }
     }
 
     pub fn set_mesh_transform(&mut self, scale: f32, rot_z_deg: f32) {
@@ -449,8 +634,30 @@ impl RoamForgeRenderer {
             v.pos[2] -= shift.z;
         }
 
+        let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("STL GPU Vertex Buffer"),
+            contents: bytemuck::cast_slice(&verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let tri_total = verts.len() / 3;
+        self.mesh_vertex_count = verts.len() as u32;
+        self.mesh_buf = Some(buf);
+        // Defer expensive edge HashMap construction until Wireframe mode is actually viewed.
+        self.wire_buf = None;
+        self.wire_vertex_count = 0;
+        self.pending_wire_verts = Some(verts);
+        Ok(tri_total)
+    }
+
+    fn ensure_wireframe_built(&mut self) {
+        if self.wire_buf.is_some() {
+            return;
+        }
+        let Some(verts) = self.pending_wire_verts.take() else {
+            return;
+        };
         // Build hardware Z-buffered CAD feature wireframe edges (captures ridges, bevels, and corners)
-        use std::collections::HashMap;
+        use rustc_hash::FxHashMap;
         let high_poly = (verts.len() / 3) > 4000;
         let crease_cos: f32 = if high_poly { 0.9985 } else { 0.9999 };
         let q = |p: [f32; 3]| -> (i32, i32, i32) {
@@ -460,8 +667,8 @@ impl RoamForgeRenderer {
                 (p[2] * 1000.0).round() as i32,
             )
         };
-        let mut edge_map: HashMap<((i32, i32, i32), (i32, i32, i32)), ([f32; 3], [f32; 3], [f32; 3], u32, bool)> =
-            HashMap::with_capacity(verts.len());
+        let mut edge_map: FxHashMap<((i32, i32, i32), (i32, i32, i32)), ([f32; 3], [f32; 3], [f32; 3], u32, bool)> =
+            FxHashMap::with_capacity_and_hasher(verts.len(), Default::default());
         let wire_col = [
             srgb_to_linear(self.base_color[0].powf(1.0 / 2.2).clamp(0.0, 1.0)),
             srgb_to_linear(self.base_color[1].powf(1.0 / 2.2).clamp(0.0, 1.0)),
@@ -505,23 +712,11 @@ impl RoamForgeRenderer {
             });
             self.wire_vertex_count = wire_verts.len() as u32;
             self.wire_buf = Some(wbuf);
-        } else {
-            self.wire_vertex_count = 0;
-            self.wire_buf = None;
         }
-
-        let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("STL GPU Vertex Buffer"),
-            contents: bytemuck::cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        self.mesh_vertex_count = verts.len() as u32;
-        self.mesh_buf = Some(buf);
-        Ok(verts.len() / 3)
     }
 
-    /// Uploads pre-parsed G-code segments as solid 3D extruded ribbons (MeshVertex)
-    /// for crisp, Z-buffered layer previews, with travel moves kept as LineVertex.
+    /// Uploads pre-parsed G-code segments as compact 24-byte GPU instances
+    /// (`RibbonInstance { p0, p1 }`), expanded into solid 3D ribbons in `vs_ribbon`.
     pub fn load_gcode_segments(&mut self, vertices: &[LineVertex], layer_ends: &[u32]) {
         if vertices.is_empty() || layer_ends.is_empty() {
             self.gcode_buf = None;
@@ -531,9 +726,7 @@ impl RoamForgeRenderer {
             return;
         }
 
-        let half_w = 0.24_f32;
-        let half_h = 0.11_f32;
-        let mut ribbon_verts = Vec::with_capacity(vertices.len() * 6);
+        let mut ribbon_segs: Vec<RibbonInstance> = Vec::with_capacity(vertices.len() / 2);
         let mut travel_verts = Vec::new();
         let mut ribbon_ends = Vec::with_capacity(layer_ends.len());
         let mut travel_ends = Vec::with_capacity(layer_ends.len());
@@ -569,65 +762,23 @@ impl RoamForgeRenderer {
                     continue;
                 }
 
-                let dir = p1 - p0;
-                let len = dir.length();
-                if len < 1e-4 {
+                if (p1 - p0).length_squared() < 1e-8 {
                     continue;
                 }
-                let fwd = dir / len;
-                let side = Vec3::new(-fwd.y, fwd.x, 0.0);
-                let side_len = side.length();
-                let right = if side_len > 1e-4 {
-                    (side / side_len) * half_w
-                } else {
-                    Vec3::X * half_w
-                };
-                let up = Vec3::Z * half_h;
-
-                // Top face (+Z)
-                let tl0 = p0 - right + up;
-                let tr0 = p0 + right + up;
-                let tl1 = p1 - right + up;
-                let tr1 = p1 + right + up;
-                let n_top = [0.0, 0.0, 1.0];
-                ribbon_verts.push(MeshVertex { pos: tl0.to_array(), normal: n_top });
-                ribbon_verts.push(MeshVertex { pos: tr0.to_array(), normal: n_top });
-                ribbon_verts.push(MeshVertex { pos: tr1.to_array(), normal: n_top });
-                ribbon_verts.push(MeshVertex { pos: tl0.to_array(), normal: n_top });
-                ribbon_verts.push(MeshVertex { pos: tr1.to_array(), normal: n_top });
-                ribbon_verts.push(MeshVertex { pos: tl1.to_array(), normal: n_top });
-
-                // Right side wall
-                let bl0 = p0 - right - up;
-                let br0 = p0 + right - up;
-                let bl1 = p1 - right - up;
-                let br1 = p1 + right - up;
-                let n_r = (right / half_w).to_array();
-                ribbon_verts.push(MeshVertex { pos: tr0.to_array(), normal: n_r });
-                ribbon_verts.push(MeshVertex { pos: br0.to_array(), normal: n_r });
-                ribbon_verts.push(MeshVertex { pos: br1.to_array(), normal: n_r });
-                ribbon_verts.push(MeshVertex { pos: tr0.to_array(), normal: n_r });
-                ribbon_verts.push(MeshVertex { pos: br1.to_array(), normal: n_r });
-                ribbon_verts.push(MeshVertex { pos: tr1.to_array(), normal: n_r });
-
-                // Left side wall
-                let n_l = (-right / half_w).to_array();
-                ribbon_verts.push(MeshVertex { pos: tl1.to_array(), normal: n_l });
-                ribbon_verts.push(MeshVertex { pos: bl1.to_array(), normal: n_l });
-                ribbon_verts.push(MeshVertex { pos: bl0.to_array(), normal: n_l });
-                ribbon_verts.push(MeshVertex { pos: tl1.to_array(), normal: n_l });
-                ribbon_verts.push(MeshVertex { pos: bl0.to_array(), normal: n_l });
-                ribbon_verts.push(MeshVertex { pos: tl0.to_array(), normal: n_l });
+                ribbon_segs.push(RibbonInstance {
+                    p0: pair[0].pos,
+                    p1: pair[1].pos,
+                });
             }
-            ribbon_ends.push(ribbon_verts.len() as u32);
+            ribbon_ends.push(ribbon_segs.len() as u32);
             travel_ends.push(travel_verts.len() as u32);
             start_v = end_v;
         }
 
-        if !ribbon_verts.is_empty() {
+        if !ribbon_segs.is_empty() {
             let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("G-Code GPU Ribbon Buffer"),
-                contents: bytemuck::cast_slice(&ribbon_verts),
+                label: Some("G-Code Instanced Ribbon Buffer"),
+                contents: bytemuck::cast_slice(&ribbon_segs),
                 usage: wgpu::BufferUsages::VERTEX,
             });
             self.gcode_buf = Some(buf);
@@ -674,13 +825,13 @@ impl RoamForgeRenderer {
         proj * view * model
     }
 
-    pub fn render_rgba(&self) -> Result<Vec<u8>, String> {
+    pub fn render_rgba(&mut self) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
         self.render_rgba_into(&mut out)?;
         Ok(out)
     }
 
-    pub fn render_rgba_into(&self, out: &mut Vec<u8>) -> Result<(), String> {
+    pub fn render_rgba_into(&mut self, out: &mut Vec<u8>) -> Result<(), String> {
         let grid_mvp = self.compute_mvp(false);
         let uniform = CameraUniform {
             mvp: grid_mvp.to_cols_array_2d(),
@@ -689,7 +840,30 @@ impl RoamForgeRenderer {
             base_color: self.base_color,
         };
         self.queue.write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&uniform));
+        let mut muted_uniform = uniform;
+        muted_uniform.base_color = [
+            uniform.base_color[0] * 0.62,
+            uniform.base_color[1] * 0.62,
+            uniform.base_color[2] * 0.62,
+            uniform.base_color[3],
+        ];
+        self.queue.write_buffer(&self.muted_camera_buf, 0, bytemuck::bytes_of(&muted_uniform));
 
+        if self.grid_dirty {
+            let (gbuf, gcnt) = Self::build_grid_buffer(
+                &self.device,
+                self.plate_w,
+                self.plate_d,
+                self.base_color,
+                self.clear_color,
+            );
+            self.grid_buf = gbuf;
+            self.grid_vertex_count = gcnt;
+            self.grid_dirty = false;
+        }
+        if matches!(self.mode, ViewMode::EditWireframe) {
+            self.ensure_wireframe_built();
+        }
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("RoamForge Frame Encoder"),
         });
@@ -698,8 +872,8 @@ impl RoamForgeRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("RoamForge Main Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.color_view,
-                    resolve_target: None,
+                    view: &self.msaa_color_view,
+                    resolve_target: Some(&self.color_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: self.clear_color[0],
@@ -747,14 +921,25 @@ impl RoamForgeRenderer {
                 }
                 ViewMode::PreviewGcode => {
                     if let Some(ref gbuf) = self.gcode_buf {
-                        if let Some(&end_v) = self
-                            .gcode_layer_ends
-                            .get(self.max_visible_layer.min(self.gcode_layer_ends.len().saturating_sub(1)))
-                        {
-                            if end_v > 0 {
-                                pass.set_pipeline(&self.mesh_pipeline);
+                        let last_idx = self.gcode_layer_ends.len().saturating_sub(1);
+                        let limit = self.max_visible_layer.min(last_idx);
+                        if let Some(&end_s) = self.gcode_layer_ends.get(limit) {
+                            if end_s > 0 {
+                                let lower_end = if limit > 0 {
+                                    self.gcode_layer_ends.get(limit - 1).copied().unwrap_or(0)
+                                } else {
+                                    0
+                                };
+                                pass.set_pipeline(&self.ribbon_pipeline);
                                 pass.set_vertex_buffer(0, gbuf.slice(..));
-                                pass.draw(0..end_v, 0..1);
+                                if lower_end > 0 {
+                                    pass.set_bind_group(0, &self.muted_camera_bind_group, &[]);
+                                    pass.draw(0..18, 0..lower_end);
+                                }
+                                if end_s > lower_end {
+                                    pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                                    pass.draw(0..18, lower_end..end_s);
+                                }
                             }
                         }
                     }
@@ -774,6 +959,9 @@ impl RoamForgeRenderer {
             }
         }
 
+        let cur_slot = self.readback_slot;
+        self.readback_slot = (self.readback_slot + 1) & 1;
+
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.color_tex,
@@ -782,7 +970,7 @@ impl RoamForgeRenderer {
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback_buf,
+                buffer: &self.readback_bufs[cur_slot],
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.padded_bytes_per_row),
@@ -798,11 +986,23 @@ impl RoamForgeRenderer {
 
         self.queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = self.readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
+        // Double-buffered readback: start async map on the just-submitted buffer,
+        // and read back the previous buffer (if any) so GPU render & CPU copy overlap.
+        let (tx_cur, rx_cur) = std::sync::mpsc::channel();
+        self.readback_bufs[cur_slot].slice(..).map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx_cur.send(res);
         });
+
+        let (read_slot, rx) = match self.pending_readback.replace((cur_slot, rx_cur)) {
+            Some(prev) => prev,
+            None => {
+                // First frame after init/resize: read immediately so there's never a blank frame.
+                let (_, r) = self.pending_readback.take().unwrap();
+                (cur_slot, r)
+            }
+        };
+
+        let slice = self.readback_bufs[read_slot].slice(..);
         self.device.poll(wgpu::Maintain::Wait);
         rx.recv()
             .map_err(|_| "Readback channel closed".to_string())?
@@ -825,8 +1025,41 @@ impl RoamForgeRenderer {
             }
         }
         drop(mapped);
-        self.readback_buf.unmap();
+        self.readback_bufs[read_slot].unmap();
         Ok(())
+    }
+
+    /// Reads back the last submitted async buffer if one is still pending
+    /// (ensures the exact final frame lands immediately when dragging stops).
+    pub fn flush_pending_readback(&mut self, out: &mut Vec<u8>) -> Result<bool, String> {
+        let Some((read_slot, rx)) = self.pending_readback.take() else {
+            return Ok(false);
+        };
+        let slice = self.readback_bufs[read_slot].slice(..);
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv()
+            .map_err(|_| "Readback channel closed".to_string())?
+            .map_err(|e| format!("Failed to map readback buffer: {e}"))?;
+
+        let mapped = slice.get_mapped_range();
+        let unpadded = (self.width * 4) as usize;
+        let padded = self.padded_bytes_per_row as usize;
+        let total = unpadded * self.height as usize;
+        if out.len() != total {
+            out.resize(total, 0);
+        }
+        if padded == unpadded {
+            out.copy_from_slice(&mapped[..total]);
+        } else {
+            for row in 0..self.height as usize {
+                let src = &mapped[row * padded..row * padded + unpadded];
+                let dst = &mut out[row * unpadded..(row + 1) * unpadded];
+                dst.copy_from_slice(src);
+            }
+        }
+        drop(mapped);
+        self.readback_bufs[read_slot].unmap();
+        Ok(true)
     }
 }
 
@@ -980,7 +1213,7 @@ pub unsafe extern "C" fn rf_renderer_render(
     if ptr.is_null() || out_rgba.is_null() {
         return -1;
     }
-    let r = &*(ptr as *mut RoamForgeRenderer);
+    let r = &mut *(ptr as *mut RoamForgeRenderer);
     let expected = (r.width * r.height * 4) as usize;
     if out_len < expected {
         return -2;
@@ -1023,6 +1256,7 @@ use std::thread::{self, JoinHandle};
 enum WorkerCmd {
     LoadStl(Vec<u8>),
     LoadGcode(Vec<LineVertex>, Vec<u32>),
+    SetPlateSize(f32, f32),
 }
 
 struct SharedState {
@@ -1123,6 +1357,9 @@ impl AsyncWgpuRenderer {
                         WorkerCmd::LoadGcode(verts, ends) => {
                             renderer.load_gcode_segments(&verts, &ends);
                         }
+                        WorkerCmd::SetPlateSize(pw, pd) => {
+                            renderer.set_plate_size(pw, pd);
+                        }
                     }
                 }
 
@@ -1156,6 +1393,23 @@ impl AsyncWgpuRenderer {
                         st.frame_w = renderer.width;
                         st.frame_h = renderer.height;
                         st.frame_id = st.frame_id.wrapping_add(1).max(1);
+                    }
+                }
+                // If no new frame is queued immediately, flush the pending readback slot
+                // so the exact latest frame (post-slice, post-mode-switch, or idle) lands.
+                let queue_empty = {
+                    let (lock, _) = &*bg;
+                    lock.lock().map(|st| !st.dirty && st.cmds.is_empty()).unwrap_or(true)
+                };
+                if queue_empty {
+                    if let Ok(true) = renderer.flush_pending_readback(&mut worker_buf) {
+                        let (lock, _) = &*bg;
+                        if let Ok(mut st) = lock.lock() {
+                            std::mem::swap(&mut st.frame_rgba, &mut worker_buf);
+                            st.frame_w = renderer.width;
+                            st.frame_h = renderer.height;
+                            st.frame_id = st.frame_id.wrapping_add(1).max(1);
+                        }
                     }
                 }
             }
@@ -1337,6 +1591,22 @@ pub unsafe extern "C" fn rf_async_load_gcode(
         0
     } else {
         -2
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rf_async_set_plate_size(
+    ptr: *mut c_void,
+    plate_w: f32,
+    plate_d: f32,
+) {
+    if let Some(a) = (ptr as *mut AsyncWgpuRenderer).as_ref() {
+        let (lock, cv) = &*a.shared;
+        if let Ok(mut st) = lock.lock() {
+            st.cmds.push(WorkerCmd::SetPlateSize(plate_w, plate_d));
+            st.dirty = true;
+            cv.notify_one();
+        }
     }
 }
 

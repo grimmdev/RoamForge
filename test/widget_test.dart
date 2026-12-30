@@ -59,7 +59,7 @@ void main() {
 
     expect(find.text('Welcome to RoamForge'), findsOneWidget);
     expect(find.text('FlashForge Profile Bundle'), findsOneWidget);
-    expect(find.text('OrcaSlicer Backend (Server / Optional CLI)'), findsOneWidget);
+    expect(find.text('OrcaSlicer Backend'), findsOneWidget);
 
     await tester.tap(find.text('Skip for Now'));
     await tester.pumpAndSettle();

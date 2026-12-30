@@ -16,7 +16,7 @@ Future<SliceResult> sliceLocally({
   void Function(String line)? onLog,
 }) async {
   if (NativeSlicer.isAvailable()) {
-    onLog?.call('Slicing in-process with native OrcaSlicer core (libslic3r)...');
+    onLog?.call('Slicing with built-in OrcaSlicer core...');
     final outBytes = await NativeSlicer.sliceStl(
       filename: filename,
       modelBytes: modelBytes,

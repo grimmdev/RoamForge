@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -12,9 +13,27 @@ import '../../profiles/flashforge_presets.dart';
 import '../../slicer/gcode_parser.dart';
 import '../../slicer/slicer_service.dart';
 import '../../slicer/stl_parser.dart';
+import '../../slicer/wgpu_renderer.dart';
 import '../widgets/animated_pill_tabs.dart';
 import '../widgets/build_plate_viewport.dart';
 import '../widgets/model_catalog_panel.dart';
+
+StlMesh _parseStlInIsolate((Uint8List, String, bool) args) => args.$3
+    ? StlParser.parseMetadata(args.$1, name: args.$2)
+    : StlParser.parse(args.$1, name: args.$2);
+
+GcodeToolpath _parseGcodeInIsolate((Uint8List, String) args) {
+  final text = utf8.decode(args.$1, allowMalformed: true);
+  return GcodeParser.parse(text, name: args.$2);
+}
+
+Future<StlMesh> _spawnStlParse(Uint8List bytes, String name) {
+  final metadataOnly = WgpuRenderer.isSupported;
+  return Isolate.run(() => _parseStlInIsolate((bytes, name, metadataOnly)));
+}
+
+Future<GcodeToolpath> _spawnGcodeParse(Uint8List bytes, String name) =>
+    Isolate.run(() => _parseGcodeInIsolate((bytes, name)));
 
 enum _SliceTab { plate, files, browse }
 
@@ -105,7 +124,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
     final picked = files.first;
     final bytes = await picked.xFile.readAsBytes();
 
-    final parsed = StlParser.parse(bytes, name: picked.name);
+    final parsed = await _spawnStlParse(bytes, picked.name);
     if (!mounted) return;
     setState(() {
       _mesh = parsed;
@@ -118,8 +137,9 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
     });
   }
 
-  void _loadStlBytes(String name, Uint8List bytes) {
-    final parsed = StlParser.parse(bytes, name: name);
+  Future<void> _loadStlBytes(String name, Uint8List bytes) async {
+    final parsed = await _spawnStlParse(bytes, name);
+    if (!mounted) return;
     setState(() {
       _mesh = parsed;
       _meshBytes = bytes;
@@ -141,8 +161,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
     final picked = files.first;
     final bytes = await picked.xFile.readAsBytes();
 
-    final text = utf8.decode(bytes, allowMalformed: true);
-    final tp = GcodeParser.parse(text, name: picked.name);
+    final tp = await _spawnGcodeParse(bytes, picked.name);
     if (!mounted) return;
     setState(() {
       _toolpath = tp;
@@ -214,9 +233,9 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
         },
       );
 
-      final parsed = GcodeParser.parse(
-        utf8.decode(result.gcodeBytes, allowMalformed: true),
-        name: result.gcodeFilename,
+      final parsed = await _spawnGcodeParse(
+        result.gcodeBytes,
+        result.gcodeFilename,
       );
       if (!mounted) return;
       setState(() {
@@ -348,58 +367,131 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
-                      child: Builder(
-                        builder: (ctx) {
+                      child: LayoutBuilder(
+                        builder: (ctx, constraints) {
                           final hasTp =
                               _toolpath != null && _toolpath!.layers.isNotEmpty;
-                          final buttons = <Widget>[
-                            if (_mesh != null)
-                              FilledButton.icon(
-                                onPressed: _slicing
-                                    ? null
-                                    : () => _runSlice(state, deps),
-                                icon: _slicing
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
+                          final compact = constraints.maxWidth < 460;
+                          final sliceIcon = _slicing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.auto_fix_high_rounded);
+                          final sliceLabel =
+                              _slicing ? 'Slicing...' : 'Slice Model';
+                          final buttons = compact
+                              ? <Widget>[
+                                  if (_mesh != null)
+                                    Tooltip(
+                                      message: sliceLabel,
+                                      child: IconButton.filled(
+                                        onPressed: _slicing
+                                            ? null
+                                            : () => _runSlice(state, deps),
+                                        icon: sliceIcon,
+                                        style: IconButton.styleFrom(
+                                          minimumSize:
+                                              const Size.fromHeight(44),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
                                         ),
-                                      )
-                                    : const Icon(Icons.auto_fix_high_rounded),
-                                label: Text(
-                                  _slicing ? 'Slicing...' : 'Slice Model',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            if (hasTp) ...[
-                              FilledButton.tonalIcon(
-                                onPressed: (connected && !_uploading)
-                                    ? () =>
-                                        _uploadGcode(state, startPrint: false)
-                                    : null,
-                                icon: const Icon(Icons.cloud_upload_outlined),
-                                label: const Text(
-                                  'Upload',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              FilledButton.icon(
-                                onPressed: (connected && !_uploading)
-                                    ? () =>
-                                        _uploadGcode(state, startPrint: true)
-                                    : null,
-                                icon: const Icon(Icons.print_rounded),
-                                label: const Text(
-                                  'Upload & Print',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ];
+                                      ),
+                                    ),
+                                  if (hasTp) ...[
+                                    Tooltip(
+                                      message: 'Upload',
+                                      child: IconButton.filledTonal(
+                                        onPressed: (connected && !_uploading)
+                                            ? () => _uploadGcode(
+                                                  state,
+                                                  startPrint: false,
+                                                )
+                                            : null,
+                                        icon: const Icon(
+                                            Icons.cloud_upload_outlined),
+                                        style: IconButton.styleFrom(
+                                          minimumSize:
+                                              const Size.fromHeight(44),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Tooltip(
+                                      message: 'Upload & Print',
+                                      child: IconButton.filled(
+                                        onPressed: (connected && !_uploading)
+                                            ? () => _uploadGcode(
+                                                  state,
+                                                  startPrint: true,
+                                                )
+                                            : null,
+                                        icon: const Icon(Icons.print_rounded),
+                                        style: IconButton.styleFrom(
+                                          minimumSize:
+                                              const Size.fromHeight(44),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ]
+                              : <Widget>[
+                                  if (_mesh != null)
+                                    FilledButton.icon(
+                                      onPressed: _slicing
+                                          ? null
+                                          : () => _runSlice(state, deps),
+                                      icon: sliceIcon,
+                                      label: Text(
+                                        sliceLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  if (hasTp) ...[
+                                    FilledButton.tonalIcon(
+                                      onPressed: (connected && !_uploading)
+                                          ? () => _uploadGcode(
+                                                state,
+                                                startPrint: false,
+                                              )
+                                          : null,
+                                      icon: const Icon(
+                                          Icons.cloud_upload_outlined),
+                                      label: const Text(
+                                        'Upload',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    FilledButton.icon(
+                                      onPressed: (connected && !_uploading)
+                                          ? () => _uploadGcode(
+                                                state,
+                                                startPrint: true,
+                                              )
+                                          : null,
+                                      icon: const Icon(Icons.print_rounded),
+                                      label: const Text(
+                                        'Upload & Print',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ];
                           return Row(
                             children: [
                               for (var i = 0; i < buttons.length; i++) ...[
@@ -1085,6 +1177,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
         state.files.isNotEmpty;
 
     return CustomScrollView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       slivers: [
         SliverAppBar(
           floating: true,
@@ -1156,13 +1249,15 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                      viewport,
+                      RepaintBoundary(child: viewport),
                       const SizedBox(height: 12),
-                      topActionBar,
+                      RepaintBoundary(child: topActionBar),
                       const SizedBox(height: 12),
-                      ...plateChildren,
+                      for (final child in plateChildren)
+                        RepaintBoundary(child: child),
                       const SizedBox(height: 14),
-                      AnimatedPillTabs(
+                      RepaintBoundary(
+                        child: AnimatedPillTabs(
                           labels: const ['Simple', 'Advanced'],
                           selectedIndex: _advancedSettings ? 1 : 0,
                           height: 40,
@@ -1170,9 +1265,11 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                           onChanged: (i) =>
                               setState(() => _advancedSettings = i == 1),
                         ),
+                      ),
                         const SizedBox(height: 12),
                         if (!_advancedSettings)
-                          Card(
+                          RepaintBoundary(
+                            child: Card(
                             child: Padding(
                               padding: const EdgeInsets.all(18),
                               child: LayoutBuilder(
@@ -1345,6 +1442,7 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                                 },
                               ),
                             ),
+                          ),
                           )
                         else
                         LayoutBuilder(

@@ -118,6 +118,7 @@ class DependencyManager extends ChangeNotifier {
   static const _kProfilesPathKey = 'rf_dep_profiles_path';
   static const _kOrcaVersionKey = 'rf_dep_orca_version';
   static const _kOrcaPathKey = 'rf_dep_orca_path';
+  static const _kLegacySlicerMigratedKey = 'rf_legacy_slicer_migrated_v1';
   static const _kLastCheckKey = 'rf_dep_last_check_ms';
 
   static const _kOrcaReleaseApi =
@@ -140,7 +141,7 @@ class DependencyManager extends ChangeNotifier {
     ),
     DependencyId.orcaSlicerEngine: const DependencyItem(
       id: DependencyId.orcaSlicerEngine,
-      title: 'OrcaSlicer Backend (Server / Optional CLI)',
+      title: 'OrcaSlicer Backend',
       description:
           'Configure a RoamForge Slice Server URL in Slice → Settings for Android & Desktop, or install official OrcaSlicer CLI on desktop.',
       status: DependencyStatus.notApplicable,
@@ -184,23 +185,82 @@ class DependencyManager extends ChangeNotifier {
       );
     }
 
-    final oVer = await _store.readString(_kOrcaVersionKey);
-    final oPath = await _store.readString(_kOrcaPathKey);
-    if (oVer != null && oPath != null && await File(oPath).exists()) {
+    // One-time migration: remove legacy RoamForge-managed slicer downloads
+    // (Android proot/Ubuntu linux_env, desktop deps/orcaslicer) when the
+    // built-in native libslic3r library is present.
+    await _migrateLegacySlicerIfNeeded();
+
+    if (NativeSlicer.isAvailable()) {
       _updateItem(
         DependencyId.orcaSlicerEngine,
         (it) => it.copyWith(
-          installedVersion: oVer,
-          installPath: oPath,
           status: DependencyStatus.installed,
+          installedVersion: 'Built-in',
+          latestVersion: 'Built-in',
+          description:
+              'Native headless OrcaSlicer core is built into RoamForge. No extra slicer download or update required.',
+          clearError: true,
         ),
       );
+    } else {
+      final oVer = await _store.readString(_kOrcaVersionKey);
+      final oPath = await _store.readString(_kOrcaPathKey);
+      if (oVer != null && oPath != null && await File(oPath).exists()) {
+        _updateItem(
+          DependencyId.orcaSlicerEngine,
+          (it) => it.copyWith(
+            installedVersion: oVer,
+            installPath: oPath,
+            status: DependencyStatus.installed,
+          ),
+        );
+      }
     }
 
     if (autoCheck) {
       await checkAll();
     } else {
       notifyListeners();
+    }
+  }
+
+  /// Removes legacy RoamForge-managed slicer files once the built-in native
+  /// `libslic3r` library is active. Never touches externally installed desktop
+  /// OrcaSlicer copies.
+  Future<void> _migrateLegacySlicerIfNeeded() async {
+    if (!NativeSlicer.isAvailable()) return;
+    final alreadyDone =
+        await _store.readBool(_kLegacySlicerMigratedKey) ?? false;
+    if (alreadyDone) return;
+
+    try {
+      final support = await getApplicationSupportDirectory();
+      final sep = Platform.pathSeparator;
+      final legacyDirs = <Directory>[
+        if (Platform.isAndroid) Directory('${support.path}${sep}linux_env'),
+        Directory('${support.path}${sep}deps${sep}orcaslicer'),
+      ];
+      final legacyFiles = <File>[
+        File('${support.path}${sep}deps${sep}orcaSlicerEngine.download'),
+      ];
+
+      for (final dir in legacyDirs) {
+        if (await dir.exists()) {
+          await dir.delete(recursive: true);
+        }
+      }
+      for (final file in legacyFiles) {
+        if (await file.exists()) {
+          await file.delete();
+        }
+      }
+
+      // Clear stale managed-engine keys (leaving user external installs alone).
+      await _store.delete(_kOrcaVersionKey);
+      await _store.delete(_kOrcaPathKey);
+      await _store.writeBool(_kLegacySlicerMigratedKey, true);
+    } catch (e) {
+      debugPrint('Legacy slicer cleanup skipped: $e');
     }
   }
 
@@ -381,21 +441,22 @@ class DependencyManager extends ChangeNotifier {
     int? expectedBytes,
     String? fetchError,
   }) async {
+    if (NativeSlicer.isAvailable()) {
+      _updateItem(
+        DependencyId.orcaSlicerEngine,
+        (it) => it.copyWith(
+          status: DependencyStatus.installed,
+          installedVersion: 'Built-in',
+          latestVersion: 'Built-in',
+          description:
+              'Native headless OrcaSlicer core is built into RoamForge. No extra slicer download or update required.',
+          clearError: true,
+        ),
+      );
+      return;
+    }
+
     if (Platform.isAndroid) {
-      if (NativeSlicer.isAvailable()) {
-        _updateItem(
-          DependencyId.orcaSlicerEngine,
-          (it) => it.copyWith(
-            status: DependencyStatus.installed,
-            installedVersion: 'Built-in OrcaSlicer core (libslic3r)',
-            latestVersion: 'Built-in',
-            description:
-                'Native headless OrcaSlicer core is bundled directly in this APK (~22 MB). No Ubuntu, proot, or extra downloads needed.',
-            clearError: true,
-          ),
-        );
-        return;
-      }
       final hasRootfs = await AndroidProotSlicer.isRootfsPresent();
       final hasOrca = await AndroidProotSlicer.hasOrcaPayload();
       final hasProot = (await AndroidProotSlicer.findProotBinary()) != null;
@@ -511,6 +572,21 @@ class DependencyManager extends ChangeNotifier {
 
   /// Downloads and extracts a managed dependency into RoamForge's app support dir.
   Future<void> installOrUpdate(DependencyId id) async {
+    if (id == DependencyId.orcaSlicerEngine && NativeSlicer.isAvailable()) {
+      _updateItem(
+        id,
+        (it) => it.copyWith(
+          status: DependencyStatus.installed,
+          installedVersion: 'Built-in',
+          latestVersion: 'Built-in',
+          description:
+              'Native headless OrcaSlicer core is built into RoamForge. No extra slicer download or update required.',
+          clearError: true,
+        ),
+      );
+      return;
+    }
+
     if (Platform.isAndroid && id == DependencyId.orcaSlicerEngine) {
       _updateItem(
         id,
@@ -646,18 +722,16 @@ class DependencyManager extends ChangeNotifier {
 
         final bytes = await archiveFile.readAsBytes();
         final archive = ZipDecoder().decodeBytes(bytes);
-        var extractedCount = 0;
         for (final entry in archive) {
           if (!entry.isFile) continue;
           final normalized = entry.name.replaceAll('\\', '/');
           final idx = normalized.indexOf('resources/profiles/Flashforge/');
           if (idx < 0) continue;
           final rel = normalized.substring(idx + 'resources/profiles/Flashforge/'.length);
-          if (rel.isEmpty) continue;
+          if (rel.isEmpty || !rel.toLowerCase().endsWith('.json')) continue;
           final outFile = File('${targetDir.path}${Platform.pathSeparator}$rel');
           await outFile.parent.create(recursive: true);
           await outFile.writeAsBytes(entry.content as List<int>);
-          extractedCount++;
         }
 
         await _store.writeString(_kProfilesVersionKey, tag);
@@ -666,7 +740,7 @@ class DependencyManager extends ChangeNotifier {
           id,
           (it) => it.copyWith(
             status: DependencyStatus.installed,
-            installedVersion: '$tag ($extractedCount files)',
+            installedVersion: tag,
             installPath: targetDir.path,
             clearError: true,
           ),
