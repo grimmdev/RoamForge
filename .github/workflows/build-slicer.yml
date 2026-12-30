@@ -74,6 +74,10 @@ jobs:
           target_link_options(roamforge_slicer_ffi PRIVATE /OPT:REF /OPT:ICF)
           '''
           open(p, 'w', encoding='utf-8').write(s)
+          p2 = '_orca_headless_src/src/CMakeLists.txt'
+          s2 = open(p2, 'r', encoding='utf-8').read()
+          s2 = s2.replace('orcaslicer_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)', 'if(SLIC3R_GUI)\n                orcaslicer_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)\n            endif()')
+          open(p2, 'w', encoding='utf-8').write(s2)
           "@
           cmd /c "cmake -S _orca_headless_src -B _orca_build_win -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH=%CD:\=/%/_orca_headless/win_deps/usr/local && cmake --build _orca_build_win --target roamforge_slicer_ffi"
           New-Item -ItemType Directory -Force dist-slicer-win | Out-Null
@@ -104,7 +108,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential autoconf automake libtool pkg-config m4 curl libssl-dev libcurl4-openssl-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential autoconf automake libtool pkg-config m4 curl libssl-dev libcurl4-openssl-dev zlib1g-dev libgmp-dev libmpfr-dev
 
       - name: Restore cached Linux deps
         id: cache-deps
@@ -119,8 +123,16 @@ jobs:
       - name: Build minimal headless Linux deps (on cache miss)
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
+          # Use Ubuntu's libgmp-dev / libmpfr-dev instead of compiling GMP/MPFR from scratch
+          python3 -c '
+          for rel in ("deps/GMP/GMP.cmake", "deps/MPFR/MPFR.cmake"):
+              open("_orca_headless_src/" + rel, "w").write("# stubbed: using system libgmp-dev/libmpfr-dev\n")
+          p = "_orca_headless_src/deps/CGAL/CGAL.cmake"
+          s = open(p).read().replace("dep_GMP", "").replace("dep_MPFR", "")
+          open(p, "w").write(s)
+          '
           cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/linux_deps"
-          cmake --build _orca_build_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
+          cmake --build _orca_build_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
 
       - name: Build stripped libroamforge_slicer.so
         run: |
@@ -209,11 +221,33 @@ jobs:
           done
           ln -sf "$DEST/lib/libcrypto.so.4" "$DEST/lib/libcrypto.so" || true
           ln -sf "$DEST/lib/libssl.so.4" "$DEST/lib/libssl.so" || true
+          # Stub out dep_GMP/dep_MPFR so nothing implicitly triggers GMP's x86_64 configure
+          python3 -c '
+          for rel in ("deps/GMP/GMP.cmake", "deps/MPFR/MPFR.cmake"):
+              open("_orca_headless_src/" + rel, "w").write("# stubbed: using Termux prebuilt GMP/MPFR\n")
+          p = "_orca_headless_src/deps/CGAL/CGAL.cmake"
+          s = open(p).read().replace("dep_GMP", "").replace("dep_MPFR", "")
+          open(p, "w").write(s)
+          '
           cmake -S _orca_headless_src/deps -B _orca_build_android_deps -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
             -DDESTDIR="$PWD/_orca_headless/android_deps"
           cmake --build _orca_build_android_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
+          # Build minimal static OpenCV (core,imgcodecs,imgproc) with Android sample projects disabled
+          curl -fsSL https://github.com/opencv/opencv/archive/refs/tags/4.14.0.tar.gz -o /tmp/opencv-4.14.0.tar.gz
+          mkdir -p /tmp/opencv_src
+          tar -xf /tmp/opencv-4.14.0.tar.gz -C /tmp/opencv_src --strip-components=1
+          cmake -S /tmp/opencv_src -B /tmp/opencv_build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEST" \
+            -DBUILD_SHARED_LIBS=OFF -DBUILD_LIST=core,imgcodecs,imgproc \
+            -DBUILD_ANDROID_PROJECTS=OFF -DBUILD_ANDROID_EXAMPLES=OFF \
+            -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_JAVA=OFF -DBUILD_opencv_apps=OFF \
+            -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_TBB=OFF -DWITH_OPENCL=OFF -DWITH_EIGEN=OFF -DWITH_ADE=OFF -DWITH_PROTOBUF=OFF \
+            -DBUILD_JPEG=OFF -DBUILD_PNG=OFF -DBUILD_TIFF=OFF -DBUILD_WEBP=OFF -DBUILD_OPENEXR=OFF -DBUILD_OPENJPEG=OFF \
+            -DWITH_JPEG=OFF -DWITH_PNG=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF -DWITH_OPENEXR=OFF -DWITH_OPENJPEG=OFF -DWITH_QUIRC=OFF
+          cmake --build /tmp/opencv_build --target install
           # Download header-only CGAL 6.2 directly (avoids rebuilding GMP/MPFR; Termux provides both)
           curl -fsSL https://github.com/CGAL/cgal/releases/download/v6.2/CGAL-6.2.tar.xz -o /tmp/CGAL-6.2.tar.xz
           mkdir -p /tmp/cgal_build
@@ -254,6 +288,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$DEST" \
             -DOPENSSL_ROOT_DIR="$DEST" -DOPENSSL_CRYPTO_LIBRARY="$DEST/lib/libcrypto.so" -DOPENSSL_SSL_LIBRARY="$DEST/lib/libssl.so" -DOPENSSL_INCLUDE_DIR="$DEST/include" \
             -DCURL_LIBRARY="$DEST/lib/libcurl.so" -DCURL_INCLUDE_DIR="$DEST/include" \
+            -DOpenCV_DIR="$DEST/sdk/native/jni/abi-arm64-v8a" \
             -DOpenCASCADE_DIR="$DEST/lib/cmake/occt"
           cmake --build _orca_build_android --target roamforge_slicer_ffi
           STRIP="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
@@ -308,7 +343,7 @@ jobs:
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           cmake -S _orca_headless_src/deps -B _orca_build_macos_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/macos_deps"
-          cmake --build _orca_build_macos_deps --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
+          cmake --build _orca_build_macos_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
 
       - name: Build stripped libroamforge_slicer.dylib
         run: |
