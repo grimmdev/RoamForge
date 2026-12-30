@@ -1,0 +1,37 @@
+repository: https://github.com/grimmdev/RoamForge
+release_source: https://github.com/grimmdev/RoamForge
+release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+match: 'roamforge-android-arm64-v8a\.apk$'
+
+name: RoamForge
+summary: Cross-platform controller and slicer for FlashForge 3D printers
+description: |
+  RoamForge is a cross-platform app for controlling and slicing for FlashForge
+  3D printers over your local network. It supports both Klipper/Moonraker setups
+  (such as Z-Mod) and unmodified stock FlashForge printers.
+
+  Features:
+  - Manage multiple printers with custom icons and colors
+  - Live camera view and remote printer screen control
+  - Full motion, temperature, fan, flow, and Z-offset controls
+  - Built-in slice workspace with interactive 3D build plate and layer preview
+  - Reusable presets, custom G-code scripts, and filament inventory tracking
+license: MIT
+website: https://github.com/grimmdev/RoamForge
+tags:
+  - 3d-printing
+  - flashforge
+  - klipper
+  - slicer
+
+images:
+  - ./docs/screenshots/mobile_home.png
+  - ./docs/screenshots/home.png
+  - ./docs/screenshots/control.png
+  - ./docs/screenshots/slice.png
+  - ./docs/screenshots/manage.png
+  - ./docs/screenshots/inventory.png
+  - ./docs/screenshots/settings.png
+
+metadata_sources:
+  - github

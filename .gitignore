@@ -51,6 +51,7 @@ app.*.map.json
 *.keystore
 key.properties
 SIGNING_BACKUP.local.txt
+ZAPSTORE_BACKUP.local.txt
 *.local.txt
 
 # Windows / Linux local builds
