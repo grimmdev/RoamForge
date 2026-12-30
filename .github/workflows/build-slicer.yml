@@ -41,7 +41,7 @@ jobs:
       - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
         shell: pwsh
         run: |
-          git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
+          git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git "${{ runner.temp }}/_orca_headless_src"
 
       - name: Setup MSVC x64 developer environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -51,16 +51,18 @@ jobs:
         shell: cmd
         run: |
           set "PATH=C:\Strawberry\perl\bin;%PATH%"
-          cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="%CD:\=/%/_orca_headless/win_deps"
-          cmake --build _orca_build_deps --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
+          cmake -S "${{ runner.temp }}/_orca_headless_src/deps" -B "${{ runner.temp }}/_orca_build_deps" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="%CD:\=/%/_orca_headless/win_deps"
+          cmake --build "${{ runner.temp }}/_orca_build_deps" --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
 
       - name: Patch headless CMake guards and build roamforge_slicer.dll
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force _orca_headless_src/roamforge_cli | Out-Null
-          Copy-Item -Force native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
+          $src = "${{ runner.temp }}/_orca_headless_src"
+          New-Item -ItemType Directory -Force "$src/roamforge_cli" | Out-Null
+          Copy-Item -Force native/roamforge_slicer/roamforge_slicer_ffi.cpp "$src/roamforge_cli/roamforge_slicer_ffi.cpp"
           python -c @"
-          p = '_orca_headless_src/CMakeLists.txt'
+          src = r'$src'
+          p = src + '/CMakeLists.txt'
           s = open(p, 'r', encoding='utf-8').read()
           s = s.replace('find_package(OpenGL REQUIRED)', 'if(SLIC3R_GUI)\nfind_package(OpenGL REQUIRED)', 1)
           s = s.replace('find_package(glfw3 REQUIRED)', 'find_package(glfw3 REQUIRED)\nendif()', 1)
@@ -74,14 +76,14 @@ jobs:
           target_link_options(roamforge_slicer_ffi PRIVATE /OPT:REF /OPT:ICF)
           '''
           open(p, 'w', encoding='utf-8').write(s)
-          p2 = '_orca_headless_src/src/CMakeLists.txt'
+          p2 = src + '/src/CMakeLists.txt'
           s2 = open(p2, 'r', encoding='utf-8').read()
           s2 = s2.replace('orcaslicer_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)', 'if(SLIC3R_GUI)\n                orcaslicer_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)\n            endif()')
           open(p2, 'w', encoding='utf-8').write(s2)
           "@
-          cmd /c "cmake -S _orca_headless_src -B _orca_build_win -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH=%CD:\=/%/_orca_headless/win_deps/usr/local && cmake --build _orca_build_win --target roamforge_slicer_ffi"
+          cmd /c "cmake -S `"$src`" -B `"${{ runner.temp }}/_orca_build_win`" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH=%CD:\=/%/_orca_headless/win_deps/usr/local && cmake --build `"${{ runner.temp }}/_orca_build_win`" --target roamforge_slicer_ffi"
           New-Item -ItemType Directory -Force dist-slicer-win | Out-Null
-          Copy-Item _orca_build_win/roamforge_slicer.dll dist-slicer-win/
+          Copy-Item "${{ runner.temp }}/_orca_build_win/roamforge_slicer.dll" dist-slicer-win/
           Copy-Item _orca_headless/win_deps/usr/local/bin/libgmp-10.dll dist-slicer-win/
           Copy-Item _orca_headless/win_deps/usr/local/bin/libmpfr-4.dll dist-slicer-win/
           Compress-Archive -Path dist-slicer-win/* -DestinationPath roamforge-slicer-windows-x64.zip -Force
@@ -129,7 +131,8 @@ jobs:
               open("_orca_headless_src/" + rel, "w").write("# stubbed: using system libgmp-dev/libmpfr-dev\n")
           for rel in ("deps/CGAL/CGAL.cmake", "deps/Eigen/Eigen.cmake"):
               p = "_orca_headless_src/" + rel
-              open(p, "w").write(open(p).read().replace("dep_GMP", "").replace("dep_MPFR", ""))
+              txt = open(p, "r", encoding="utf-8").read()
+              open(p, "w", encoding="utf-8").write(txt.replace("dep_GMP", "").replace("dep_MPFR", ""))
           '
           cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/linux_deps"
           cmake --build _orca_build_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
@@ -154,7 +157,8 @@ jobs:
           """
           open(p, "w", encoding="utf-8").write(s)
           p2 = "_orca_headless_src/src/CMakeLists.txt"
-          open(p2, "w", encoding="utf-8").write(open(p2, "r", encoding="utf-8").read().replace("if (NOT APPLE)", "if (NOT APPLE AND SLIC3R_GUI)", 1))
+          txt2 = open(p2, "r", encoding="utf-8").read()
+          open(p2, "w", encoding="utf-8").write(txt2.replace("if (NOT APPLE)", "if (NOT APPLE AND SLIC3R_GUI)", 1))
           '
           cmake -S _orca_headless_src -B _orca_build_linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/linux_deps/usr/local"
           cmake --build _orca_build_linux --target roamforge_slicer_ffi
@@ -227,7 +231,8 @@ jobs:
               open("_orca_headless_src/" + rel, "w").write("# stubbed: using Termux prebuilt GMP/MPFR\n")
           for rel in ("deps/CGAL/CGAL.cmake", "deps/Eigen/Eigen.cmake"):
               p = "_orca_headless_src/" + rel
-              open(p, "w").write(open(p).read().replace("dep_GMP", "").replace("dep_MPFR", ""))
+              txt = open(p, "r", encoding="utf-8").read()
+              open(p, "w", encoding="utf-8").write(txt.replace("dep_GMP", "").replace("dep_MPFR", ""))
           '
           cmake -S _orca_headless_src/deps -B _orca_build_android_deps -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
@@ -277,9 +282,11 @@ jobs:
           """
           open(p, "w", encoding="utf-8").write(s)
           p2 = "_orca_headless_src/src/CMakeLists.txt"
-          open(p2, "w", encoding="utf-8").write(open(p2, "r", encoding="utf-8").read().replace("if (NOT APPLE)", "if (NOT APPLE AND SLIC3R_GUI)", 1))
+          txt2 = open(p2, "r", encoding="utf-8").read()
+          open(p2, "w", encoding="utf-8").write(txt2.replace("if (NOT APPLE)", "if (NOT APPLE AND SLIC3R_GUI)", 1))
           p3 = "_orca_headless_src/src/libslic3r/CMakeLists.txt"
-          open(p3, "w", encoding="utf-8").write(open(p3, "r", encoding="utf-8").read().replace("set(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")", "if(NOT OpenCASCADE_DIR)\nset(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")\nendif()", 1))
+          txt3 = open(p3, "r", encoding="utf-8").read()
+          open(p3, "w", encoding="utf-8").write(txt3.replace("set(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")", "if(NOT OpenCASCADE_DIR)\nset(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")\nendif()", 1))
           '
           cmake -S _orca_headless_src -B _orca_build_android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
@@ -348,7 +355,8 @@ jobs:
               open("_orca_headless_src/" + rel, "w").write("# stubbed: using Homebrew gmp/mpfr\n")
           for rel in ("deps/CGAL/CGAL.cmake", "deps/Eigen/Eigen.cmake"):
               p = "_orca_headless_src/" + rel
-              open(p, "w").write(open(p).read().replace("dep_GMP", "").replace("dep_MPFR", ""))
+              txt = open(p, "r", encoding="utf-8").read()
+              open(p, "w", encoding="utf-8").write(txt.replace("dep_GMP", "").replace("dep_MPFR", ""))
           '
           cmake -S _orca_headless_src/deps -B _orca_build_macos_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/macos_deps"
           cmake --build _orca_build_macos_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
