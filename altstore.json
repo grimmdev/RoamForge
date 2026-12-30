@@ -1,0 +1,34 @@
+{
+  "name": "RoamForge",
+  "subtitle": "FlashForge 3D printer controller and slicer",
+  "description": "Official AltStore and SideStore source for RoamForge.",
+  "identifier": "io.grimmdev.roamforge.source",
+  "website": "https://github.com/grimmdev/RoamForge",
+  "apps": [
+    {
+      "name": "RoamForge",
+      "bundleIdentifier": "com.roamforge.roamforge",
+      "developerName": "grimmdev",
+      "subtitle": "Control and slice for FlashForge 3D printers",
+      "localizedDescription": "Cross-platform app for controlling and slicing for FlashForge 3D printers over your local network. Supports Klipper/Moonraker (such as Z-Mod) and stock FlashForge printers.",
+      "iconURL": "https://raw.githubusercontent.com/grimmdev/RoamForge/master/docs/screenshots/mobile_home.png",
+      "tintColor": "#3B82F6",
+      "versions": [
+        {
+          "version": "1.5.1",
+          "date": "2026-12-30",
+          "localizedDescription": "Release v1.5.1",
+          "downloadURL": "https://github.com/grimmdev/RoamForge/releases/download/v1.5.1/roamforge-ios-unsigned.ipa",
+          "size": 0
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Connect to FlashForge 3D printers on your local network."
+        }
+      }
+    }
+  ],
+  "news": []
+}

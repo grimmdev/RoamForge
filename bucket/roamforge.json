@@ -1,0 +1,27 @@
+{
+  "version": "1.5.1",
+  "description": "Cross-platform controller and slicer for FlashForge 3D printers",
+  "homepage": "https://github.com/grimmdev/RoamForge",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/grimmdev/RoamForge/releases/download/v1.5.1/roamforge-windows-x64.zip",
+      "hash": ""
+    }
+  },
+  "bin": "roamforge.exe",
+  "shortcuts": [
+    [
+      "roamforge.exe",
+      "RoamForge"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/grimmdev/RoamForge/releases/download/v$version/roamforge-windows-x64.zip"
+      }
+    }
+  }
+}
