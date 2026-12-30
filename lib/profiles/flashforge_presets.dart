@@ -46,7 +46,7 @@ class FlashForgeFilamentPreset {
 class FlashForgePresets {
   static const List<FlashForgeMachinePreset> machines = [
     FlashForgeMachinePreset(
-      name: 'Generic FlashForge (Klipper)',
+      name: 'Generic FlashForge',
       gcodeFlavor: 'klipper',
       buildVolume: '220 × 220 × 220 mm',
       maxSpeedXy: 600,

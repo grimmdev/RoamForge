@@ -1687,7 +1687,7 @@ class _SettingsSection extends StatelessWidget {
         shape: const Border(),
         collapsedShape: const Border(),
         tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
         title: Row(
           children: [
             Expanded(
