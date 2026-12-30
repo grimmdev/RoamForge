@@ -1,6 +1,7 @@
 # RoamForge
 
 [![Latest Release](https://img.shields.io/github/v/release/grimmdev/RoamForge?label=release&style=flat-square)](https://github.com/grimmdev/RoamForge/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/grimmdev/RoamForge/total?label=downloads&style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web-blue?style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
 [![Zapstore](https://img.shields.io/badge/Zapstore-Android-7C3AED?style=flat-square)](https://zapstore.dev/apps/io.grimmdev.roamforge)
 [![Scoop](https://img.shields.io/badge/Scoop-Windows-2563EB?style=flat-square)](https://github.com/grimmdev/RoamForge/blob/master/bucket/roamforge.json)
