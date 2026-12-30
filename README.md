@@ -23,6 +23,12 @@ RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D 
   <a href="https://raw.githubusercontent.com/grimmdev/RoamForge/master/altstore.json"><img src="docs/badges/altstore.svg" alt="Get it on AltStore" height="48"></a>
 </p>
 
+## Demo
+
+| Desktop | Mobile |
+| :---: | :---: |
+| ![RoamForge desktop demo](docs/demo/roamforge-desktop.gif) | <img src="docs/demo/roamforge-mobile.gif" alt="RoamForge mobile demo" width="260" /> |
+
 ## Screenshots
 
 | Home | Control |
