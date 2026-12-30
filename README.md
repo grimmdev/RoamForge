@@ -2,6 +2,10 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/grimmdev/RoamForge?label=release&style=flat-square)](https://github.com/grimmdev/RoamForge/releases/latest)
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web-blue?style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
+[![Zapstore](https://img.shields.io/badge/Zapstore-Android-7C3AED?style=flat-square)](https://zapstore.dev)
+[![Scoop](https://img.shields.io/badge/Scoop-Windows-2563EB?style=flat-square)](#install)
+[![Homebrew](https://img.shields.io/badge/Homebrew-macOS-F59E0B?style=flat-square)](#install)
+[![AltStore / SideStore](https://img.shields.io/badge/AltStore%20%2F%20SideStore-iOS-0EA5E9?style=flat-square)](#install)
 [![Server Image](https://img.shields.io/badge/docker-ghcr.io%2Fgrimmdev%2Froamforge--server-2496ED?style=flat-square)](https://github.com/grimmdev/RoamForge/pkgs/container/roamforge-server)
 [![GitHub](https://img.shields.io/badge/source-GitHub-181717?style=flat-square)](https://github.com/grimmdev/RoamForge)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
@@ -54,6 +58,25 @@ RoamForge slices using OrcaSlicer so print output stays reliable:
 3. **Local OrcaSlicer (Windows, Linux, macOS):** If OrcaSlicer is installed on your computer, RoamForge can use it directly without a server.
 
 The build plate viewport uses a cross-platform Rust + `wgpu` GPU 3D renderer on native platforms (with a classic 2D fallback toggle). You can also open already-sliced G-code files to preview layers and upload them to your printer.
+
+## Install
+
+- **All platforms (including Linux):** [GitHub Releases](https://github.com/grimmdev/RoamForge/releases/latest)
+- **Android (Zapstore):** Install from [Zapstore](https://zapstore.dev) (`io.grimmdev.roamforge`).
+- **Windows (Scoop):**
+  ```powershell
+  scoop bucket add roamforge https://github.com/grimmdev/RoamForge
+  scoop install roamforge
+  ```
+- **macOS (Homebrew Cask):**
+  ```bash
+  brew tap grimmdev/roamforge https://github.com/grimmdev/RoamForge
+  brew install --cask roamforge
+  ```
+- **iOS (AltStore / SideStore):** Add this source URL:
+  ```
+  https://raw.githubusercontent.com/grimmdev/RoamForge/master/altstore.json
+  ```
 
 ## First Run
 
