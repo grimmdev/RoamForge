@@ -128,6 +128,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: validPresetId,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         isDense: true,
                         contentPadding: EdgeInsets.symmetric(
@@ -140,7 +141,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             (p) => DropdownMenuItem(
                               value: p.id,
                               child: Text(
-                                '${p.name} (${p.nozzleTemp.round()}° / ${p.bedTemp.round()}°)',
+                                '${p.name}  ${p.nozzleTemp.round()}° / ${p.bedTemp.round()}°',
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
