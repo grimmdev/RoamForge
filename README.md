@@ -1,7 +1,7 @@
 # RoamForge
 
 [![Latest Release](https://img.shields.io/github/v/release/grimmdev/RoamForge?label=release&style=flat-square)](https://github.com/grimmdev/RoamForge/releases/latest)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web-blue?style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web-blue?style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
 [![Zapstore](https://img.shields.io/badge/Zapstore-Android-7C3AED?style=flat-square)](https://zapstore.dev/apps/io.grimmdev.roamforge)
 [![Scoop](https://img.shields.io/badge/Scoop-Windows-2563EB?style=flat-square)](https://github.com/grimmdev/RoamForge/blob/master/bucket/roamforge.json)
 [![Homebrew](https://img.shields.io/badge/Homebrew-macOS-F59E0B?style=flat-square)](https://github.com/grimmdev/RoamForge/blob/master/Casks/roamforge.rb)
@@ -13,7 +13,7 @@
 [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat-square)](https://discord.gg/9sbGyYCQ4S)
 [![RoamForge MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/grimmdev/RoamForge/badges/score.svg)](https://glama.ai/mcp/servers/grimmdev/RoamForge)
 
-RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, Linux, macOS, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
+RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, iOS, Windows, Linux, macOS, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
 
 <p>
   <a href="https://zapstore.dev/apps/io.grimmdev.roamforge"><img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="48"></a>
