@@ -15,6 +15,10 @@ on:
         description: "Comma-separated platforms to build (all, windows, linux, android, macos)"
         required: false
         default: "all"
+      android_abi:
+        description: "Android ABI to build (arm64-v8a, x86_64, armeabi-v7a, or all)"
+        required: false
+        default: "arm64-v8a"
   push:
     branches: [master]
     paths:
@@ -197,10 +201,10 @@ jobs:
           s += """
           add_library(roamforge_slicer_ffi SHARED roamforge_cli/roamforge_slicer_ffi.cpp)
           set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
-          target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
+          target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r libslic3r_cgal)
           target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
           target_link_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_PREFIX_PATH}/lib")
-          target_link_options(roamforge_slicer_ffi PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+          target_link_options(roamforge_slicer_ffi PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--no-undefined)
           """
           open(p, "w", encoding="utf-8").write(s)
           p2 = "_orca_headless_src/src/CMakeLists.txt"
@@ -234,43 +238,74 @@ jobs:
           files: roamforge-slicer-linux-x64.tar.gz
 
   build-slicer-android:
-    name: Build Android arm64-v8a libslic3r SO
+    name: Build Android ${{ matrix.abi }} libslic3r SO
     if: ${{ (github.event.inputs.platforms || 'all') == 'all' || contains(github.event.inputs.platforms || 'all', 'android') }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            cache_tag: arm64
+            termux_arch: aarch64
+            triple: aarch64-linux-android
+          - abi: x86_64
+            cache_tag: x86_64
+            termux_arch: x86_64
+            triple: x86_64-linux-android
+          - abi: armeabi-v7a
+            cache_tag: armv7
+            termux_arch: arm
+            triple: arm-linux-androideabi
     steps:
-      - uses: actions/checkout@v4
+      - name: Skip non-selected Android ABI
+        id: abi-filter
+        run: |
+          WANT="${{ github.event.inputs.android_abi || 'arm64-v8a' }}"
+          if [ "$WANT" = "all" ] || echo ",$WANT," | grep -q ",${{ matrix.abi }},"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Android ABI ${{ matrix.abi }} (requested: $WANT)"
+          fi
 
-      - name: Restore Phase 1 cache (Android arm64 deps)
+      - if: steps.abi-filter.outputs.run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Restore Phase 1 cache (Android ${{ matrix.cache_tag }} deps)
         id: cache-deps
+        if: steps.abi-filter.outputs.run == 'true'
         uses: actions/cache/restore@v4
         with:
           path: _orca_headless/android_deps
-          key: slicer-android-arm64-deps-${{ env.ORCA_REF }}-v1
+          key: slicer-android-${{ matrix.cache_tag }}-deps-${{ env.ORCA_REF }}-v1
 
       - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
+        if: steps.abi-filter.outputs.run == 'true'
         run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
 
       - name: Locate Android NDK and write toolchain wrapper
+        if: steps.abi-filter.outputs.run == 'true'
         run: |
           NDK_PATH="$(ls -d ${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/* | sort -V | tail -n 1)"
           echo "NDK_PATH=$NDK_PATH" >> "$GITHUB_ENV"
-          cat > _orca_headless_src/android_arm64_toolchain.cmake <<EOF
-          set(ANDROID_ABI "arm64-v8a" CACHE STRING "" FORCE)
+          cat > _orca_headless_src/android_${{ matrix.cache_tag }}_toolchain.cmake <<EOF
+          set(ANDROID_ABI "${{ matrix.abi }}" CACHE STRING "" FORCE)
           set(ANDROID_PLATFORM "android-26" CACHE STRING "" FORCE)
           set(ANDROID_STL "c++_static" CACHE STRING "" FORCE)
           include("${NDK_PATH}/build/cmake/android.toolchain.cmake")
           EOF
 
-      - name: Build Android arm64 deps & fetch Termux GMP/MPFR/OpenSSL/CURL (on cache miss)
+      - name: Build Android ${{ matrix.abi }} deps & fetch Termux GMP/MPFR/OpenSSL/CURL (on cache miss)
         id: build-deps
-        if: steps.cache-deps.outputs.cache-hit != 'true'
+        if: steps.abi-filter.outputs.run == 'true' && steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build binutils xz-utils python3
           DEST="$PWD/_orca_headless/android_deps/usr/local"
           mkdir -p "$DEST/include" "$DEST/lib" /tmp/termux_slicer
-          curl -fsSL https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages -o /tmp/termux_slicer/Packages
+          curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-${{ matrix.termux_arch }}/Packages" -o /tmp/termux_slicer/Packages
           for pkg in libgmp libmpfr openssl libcurl; do
             REL="$(awk -v p="$pkg" '$0=="Package: "p{f=1;next} /^Package: /{f=0} f && /^Filename: /{print $2; exit}' /tmp/termux_slicer/Packages)"
             curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/${REL}" -o "/tmp/termux_slicer/${pkg}.deb"
@@ -291,7 +326,7 @@ jobs:
               open(p, "w", encoding="utf-8").write(txt.replace("dep_GMP", "").replace("dep_MPFR", ""))
           '
           cmake -S _orca_headless_src/deps -B _orca_headless_src/build_android_deps -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_${{ matrix.cache_tag }}_toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
             -DDESTDIR="$PWD/_orca_headless/android_deps"
           cmake --build _orca_headless_src/build_android_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
@@ -300,7 +335,7 @@ jobs:
           mkdir -p /tmp/opencv_src
           tar -xf /tmp/opencv-4.14.0.tar.gz -C /tmp/opencv_src --strip-components=1
           cmake -S /tmp/opencv_src -B /tmp/opencv_build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_${{ matrix.cache_tag }}_toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEST" \
             -DBUILD_SHARED_LIBS=OFF -DBUILD_LIST=core,imgcodecs,imgproc \
             -DBUILD_ANDROID_PROJECTS=OFF -DBUILD_ANDROID_EXAMPLES=OFF \
@@ -311,8 +346,8 @@ jobs:
           cmake --build /tmp/opencv_build --target install
           # Copy Android OpenCV headers & static libs into $DEST/{include,lib} so libslic3r always finds and links opencv_world
           cp -r "$DEST/sdk/native/jni/include/opencv2" "$DEST/include/"
-          cp -f "$DEST/sdk/native/staticlibs/arm64-v8a/"*.a "$DEST/lib/"
-          cp -f "$DEST/sdk/native/3rdparty/libs/arm64-v8a/"*.a "$DEST/lib/" 2>/dev/null || true
+          cp -f "$DEST/sdk/native/staticlibs/${{ matrix.abi }}/"*.a "$DEST/lib/"
+          cp -f "$DEST/sdk/native/3rdparty/libs/${{ matrix.abi }}/"*.a "$DEST/lib/" 2>/dev/null || true
           # Download header-only CGAL 6.2 directly (avoids rebuilding GMP/MPFR; Termux provides both)
           curl -fsSL https://github.com/CGAL/cgal/releases/download/v6.2/CGAL-6.2.tar.xz -o /tmp/CGAL-6.2.tar.xz
           mkdir -p /tmp/cgal_build
@@ -320,31 +355,33 @@ jobs:
           cmake -S /tmp/cgal_build -B /tmp/cgal_cmake -G Ninja -DCMAKE_INSTALL_PREFIX="$DEST" -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/cgal_cmake --target install
 
-      - name: Save Phase 1 cache (Android arm64 deps)
-        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
+      - name: Save Phase 1 cache (Android ${{ matrix.cache_tag }} deps)
+        if: steps.abi-filter.outputs.run == 'true' && steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: _orca_headless/android_deps
-          key: slicer-android-arm64-deps-${{ env.ORCA_REF }}-v1
+          key: slicer-android-${{ matrix.cache_tag }}-deps-${{ env.ORCA_REF }}-v1
 
-      - name: Restore Phase 2 cache (Android arm64 objects)
+      - name: Restore Phase 2 cache (Android ${{ matrix.cache_tag }} objects)
+        if: steps.abi-filter.outputs.run == 'true'
         uses: actions/cache/restore@v4
         with:
           path: _orca_build_android
-          key: slicer-android-arm64-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: slicer-android-${{ matrix.cache_tag }}-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            slicer-android-arm64-obj-${{ env.ORCA_REF }}-
+            slicer-android-${{ matrix.cache_tag }}-obj-${{ env.ORCA_REF }}-
 
-      - name: Build stripped Android arm64 libroamforge_slicer.so bundle
+      - name: Build stripped Android ${{ matrix.abi }} libroamforge_slicer.so bundle
+        if: steps.abi-filter.outputs.run == 'true'
         run: |
           set -euo pipefail
           DEST="$PWD/_orca_headless/android_deps/usr/local"
           if [ -d "$DEST/sdk/native/jni/include/opencv2" ] && [ ! -d "$DEST/include/opencv2" ]; then
             cp -r "$DEST/sdk/native/jni/include/opencv2" "$DEST/include/"
           fi
-          if [ -d "$DEST/sdk/native/staticlibs/arm64-v8a" ]; then
-            cp -f "$DEST/sdk/native/staticlibs/arm64-v8a/"*.a "$DEST/lib/"
-            cp -f "$DEST/sdk/native/3rdparty/libs/arm64-v8a/"*.a "$DEST/lib/" 2>/dev/null || true
+          if [ -d "$DEST/sdk/native/staticlibs/${{ matrix.abi }}" ]; then
+            cp -f "$DEST/sdk/native/staticlibs/${{ matrix.abi }}/"*.a "$DEST/lib/"
+            cp -f "$DEST/sdk/native/3rdparty/libs/${{ matrix.abi }}/"*.a "$DEST/lib/" 2>/dev/null || true
           fi
           mkdir -p _orca_headless_src/roamforge_cli dist-slicer-android
           cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
@@ -371,16 +408,16 @@ jobs:
           open(p3, "w", encoding="utf-8").write(txt3.replace("set(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")", "if(NOT OpenCASCADE_DIR)\nset(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")\nendif()", 1))
           '
           cmake -S _orca_headless_src -B _orca_build_android -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_${{ matrix.cache_tag }}_toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF \
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
             -DCMAKE_PREFIX_PATH="$DEST" \
             -DOPENSSL_ROOT_DIR="$DEST" -DOPENSSL_CRYPTO_LIBRARY="$DEST/lib/libcrypto.so" -DOPENSSL_SSL_LIBRARY="$DEST/lib/libssl.so" -DOPENSSL_INCLUDE_DIR="$DEST/include" \
             -DCURL_LIBRARY="$DEST/lib/libcurl.so" -DCURL_INCLUDE_DIR="$DEST/include" \
-            -DOpenCV_DIR="$DEST/sdk/native/jni/abi-arm64-v8a" \
+            -DOpenCV_DIR="$DEST/sdk/native/jni/abi-${{ matrix.abi }}" \
             -DOpenCASCADE_DIR="$DEST/lib/cmake/occt"
           sed -i 's/-static-libstdc++/-lc++_shared/g' _orca_build_android/build.ninja
-          export OPENCV_LIBS="$(ls "$DEST/lib/"libopencv_*.a "$DEST/sdk/native/staticlibs/arm64-v8a/"libopencv_*.a 2>/dev/null | sort -u | tr '\n' ' ' || true)"
+          export OPENCV_LIBS="$(ls "$DEST/lib/"libopencv_*.a "$DEST/sdk/native/staticlibs/${{ matrix.abi }}/"libopencv_*.a 2>/dev/null | sort -u | tr '\n' ' ' || true)"
           echo "Resolved Android OpenCV libs: $OPENCV_LIBS"
           if [ -z "$OPENCV_LIBS" ]; then
             echo "Listing $DEST/lib and $DEST/sdk/native/:"
@@ -406,7 +443,7 @@ jobs:
           "$STRIP" --strip-all dist-slicer-android/libroamforge_slicer.so
           cp "$DEST/lib/libgmp.so" "$DEST/lib/libgmpxx.so" "$DEST/lib/libmpfr.so" dist-slicer-android/
           cp "$DEST/lib/libcrypto.so.4" dist-slicer-android/libcrypto.so
-          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" dist-slicer-android/
+          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.triple }}/libc++_shared.so" dist-slicer-android/
           "$STRIP" --strip-unneeded dist-slicer-android/libc++_shared.so
           python3 -c '
           old, new = b"libcrypto.so.4\x00", b"libcrypto.so\x00\x00\x00"
@@ -415,27 +452,29 @@ jobs:
               open(p, "wb").write(b.replace(old, new))
           '
           ls -lh dist-slicer-android/
-          tar -czf roamforge-slicer-android-arm64-v8a.tar.gz -C dist-slicer-android .
+          tar -czf roamforge-slicer-android-${{ matrix.abi }}.tar.gz -C dist-slicer-android .
 
-      - name: Save Phase 2 cache (Android arm64 objects)
-        if: always()
+      - name: Save Phase 2 cache (Android ${{ matrix.cache_tag }} objects)
+        if: always() && steps.abi-filter.outputs.run == 'true'
         uses: actions/cache/save@v4
         with:
           path: _orca_build_android
-          key: slicer-android-arm64-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: slicer-android-${{ matrix.cache_tag }}-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - uses: actions/upload-artifact@v7
+      - if: steps.abi-filter.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
         with:
-          name: roamforge-slicer-android-arm64-v8a
-          path: roamforge-slicer-android-arm64-v8a.tar.gz
+          name: roamforge-slicer-android-${{ matrix.abi }}
+          path: roamforge-slicer-android-${{ matrix.abi }}.tar.gz
 
-      - name: Publish Android slicer bundle to ${{ env.SLICER_TAG }}
+      - name: Publish Android ${{ matrix.abi }} slicer bundle to ${{ env.SLICER_TAG }}
+        if: steps.abi-filter.outputs.run == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.SLICER_TAG }}
           name: "Prebuilt Headless Slicer Core (${{ env.SLICER_TAG }})"
           prerelease: true
-          files: roamforge-slicer-android-arm64-v8a.tar.gz
+          files: roamforge-slicer-android-${{ matrix.abi }}.tar.gz
 
   build-slicer-macos:
     name: Build macOS libslic3r dylib

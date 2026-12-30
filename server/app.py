@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import ctypes
 import json
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -20,11 +22,99 @@ from fastapi.staticfiles import StaticFiles
 app = FastAPI(title="RoamForge Server", version="1.1.0")
 
 ORCA_BIN = os.environ.get("ORCA_SLICER_BIN", "orca-slicer")
-USE_XVFB = os.environ.get("USE_XVFB", "1") == "1"
+NATIVE_SLICER_LIB = os.environ.get(
+    "NATIVE_SLICER_LIB",
+    "/opt/roamforge_slicer/libroamforge_slicer.so",
+)
+USE_XVFB = os.environ.get("USE_XVFB", "0") == "1"
 API_KEY = os.environ.get("ROAMFORGE_API_KEY", "").strip()
 SLICE_TIMEOUT_SEC = int(os.environ.get("SLICE_TIMEOUT_SEC", "180"))
 ENABLE_MCP = os.environ.get("ENABLE_MCP", "1") == "1"
 PRINTER_URL = os.environ.get("PRINTER_URL", "").strip().rstrip("/")
+_NATIVE_LOCK = threading.Lock()
+_NATIVE_LIB: ctypes.CDLL | None = None
+_NATIVE_LOAD_ERR: str | None = None
+_NATIVE_LOADED = False
+
+
+def _load_native_slicer() -> ctypes.CDLL | None:
+    global _NATIVE_LIB, _NATIVE_LOAD_ERR, _NATIVE_LOADED
+    if _NATIVE_LOADED:
+        return _NATIVE_LIB
+    _NATIVE_LOADED = True
+    if not NATIVE_SLICER_LIB or not Path(NATIVE_SLICER_LIB).is_file():
+        return None
+    try:
+        lib = ctypes.CDLL(NATIVE_SLICER_LIB)
+        lib.rf_slice_stl.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_char_p),
+            ctypes.c_int,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_int,
+        ]
+        lib.rf_slice_stl.restype = ctypes.c_int
+        lib.rf_slicer_version.argtypes = []
+        lib.rf_slicer_version.restype = ctypes.c_char_p
+        _NATIVE_LIB = lib
+    except Exception as exc:
+        _NATIVE_LOAD_ERR = str(exc)
+        _NATIVE_LIB = None
+    return _NATIVE_LIB
+
+
+def _plate_dims_from_machine_json(machine_json: str) -> tuple[float, float]:
+    try:
+        data = json.loads(machine_json)
+        area = data.get("printable_area")
+        if isinstance(area, list) and area:
+            xs: list[float] = []
+            ys: list[float] = []
+            for pt in area:
+                if isinstance(pt, str) and "x" in pt:
+                    px, py = pt.split("x", 1)
+                    xs.append(float(px))
+                    ys.append(float(py))
+            if xs and ys:
+                return max(xs) - min(xs), max(ys) - min(ys)
+    except Exception:
+        pass
+    return 220.0, 220.0
+
+
+def _slice_stl_native(
+    stl_path: Path,
+    out_gcode_path: Path,
+    config_paths: list[Path],
+    plate_width: float = 220.0,
+    plate_depth: float = 220.0,
+    resources_dir: str = "",
+) -> None:
+    lib = _load_native_slicer()
+    if lib is None:
+        raise RuntimeError(_NATIVE_LOAD_ERR or "Native libslic3r library is not available.")
+    cfg_bytes = [str(p).encode("utf-8") for p in config_paths]
+    cfg_arr = (ctypes.c_char_p * len(cfg_bytes))(*cfg_bytes)
+    err_buf = ctypes.create_string_buffer(2048)
+    with _NATIVE_LOCK:
+        rc = lib.rf_slice_stl(
+            str(stl_path).encode("utf-8"),
+            str(out_gcode_path).encode("utf-8"),
+            cfg_arr,
+            len(cfg_bytes),
+            float(plate_width),
+            float(plate_depth),
+            resources_dir.encode("utf-8"),
+            err_buf,
+            len(err_buf),
+        )
+    if rc != 0:
+        msg = err_buf.value.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(msg or f"rf_slice_stl failed with exit code {rc}")
 _RAW_MCP_TOOLS = os.environ.get(
     "MCP_TOOLS",
     ",".join(
@@ -57,9 +147,21 @@ def _check_auth(x_api_key: str | None, authorization: str | None = None) -> None
 
 @app.get("/health")
 def health() -> dict[str, object]:
+    native = _load_native_slicer()
+    native_ver = None
+    if native is not None:
+        try:
+            raw = native.rf_slicer_version()
+            native_ver = raw.decode("utf-8", errors="replace") if raw else None
+        except Exception:
+            native_ver = "unknown"
     resolved = shutil.which(ORCA_BIN) or (ORCA_BIN if Path(ORCA_BIN).exists() else None)
     return {
-        "ok": resolved is not None,
+        "ok": native is not None or resolved is not None,
+        "native_slicer": native is not None,
+        "native_slicer_lib": NATIVE_SLICER_LIB if native is not None else None,
+        "native_slicer_version": native_ver,
+        "native_slicer_error": _NATIVE_LOAD_ERR,
         "slicer_bin": resolved,
         "xvfb": USE_XVFB,
         "auth_enabled": bool(API_KEY),
@@ -99,6 +201,28 @@ async def slice_model(
         machine_path.write_text(machine_json, encoding="utf-8")
         process_path.write_text(process_json, encoding="utf-8")
         filament_path.write_text(filament_json, encoding="utf-8")
+
+        out_name = f"{Path(filename).stem}_sliced.gcode"
+        if filename.lower().endswith(".stl") and _load_native_slicer() is not None:
+            pw, pd = _plate_dims_from_machine_json(machine_json)
+            gcode_path = out_dir / out_name
+            try:
+                _slice_stl_native(
+                    model_path,
+                    gcode_path,
+                    [machine_path, process_path, filament_path],
+                    plate_width=pw,
+                    plate_depth=pd,
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"Native libslic3r failed: {exc}") from exc
+            if not gcode_path.is_file():
+                raise HTTPException(status_code=500, detail="Native libslic3r produced no .gcode output.")
+            return Response(
+                content=gcode_path.read_bytes(),
+                media_type="text/plain; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
+            )
 
         cmd: list[str] = []
         if USE_XVFB and shutil.which("xvfb-run"):
@@ -473,21 +597,6 @@ async def mcp_endpoint(
                     (job_dir / "filament.json").write_text(json.dumps(filament_cfg), encoding="utf-8")
                     out_dir = job_dir / "out"
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    cmd = ["xvfb-run", "-a"] if USE_XVFB and shutil.which("xvfb-run") else []
-                    cmd.extend([
-                        ORCA_BIN, "--arrange", "1", "--slice", "1",
-                        "--outputdir", str(out_dir),
-                        "--load-settings", f"{job_dir / 'machine.json'};{job_dir / 'process.json'}",
-                        "--load-filaments", str(job_dir / "filament.json"),
-                        "--allow-newer-file", str(model_path),
-                    ])
-                    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=SLICE_TIMEOUT_SEC, check=False)
-                    if proc.returncode != 0:
-                        raise RuntimeError((proc.stderr or proc.stdout or f"exit {proc.returncode}")[-1500:])
-                    gcode_files = list(out_dir.rglob("*.gcode"))
-                    if not gcode_files:
-                        raise RuntimeError("No .gcode output generated")
-                    gcode_bytes = gcode_files[0].read_bytes()
                     requested_out = str(args.get("output_filename", "")).strip()
                     if requested_out:
                         out_name = Path(requested_out).name
@@ -495,6 +604,32 @@ async def mcp_endpoint(
                             out_name = f"{out_name}.gcode"
                     else:
                         out_name = f"{Path(filename).stem}_sliced.gcode"
+                    if filename.lower().endswith(".stl") and _load_native_slicer() is not None:
+                        gcode_path = out_dir / out_name
+                        _slice_stl_native(
+                            model_path,
+                            gcode_path,
+                            [job_dir / "machine.json", job_dir / "process.json", job_dir / "filament.json"],
+                            plate_width=220.0,
+                            plate_depth=220.0,
+                        )
+                        gcode_bytes = gcode_path.read_bytes()
+                    else:
+                        cmd = ["xvfb-run", "-a"] if USE_XVFB and shutil.which("xvfb-run") else []
+                        cmd.extend([
+                            ORCA_BIN, "--arrange", "1", "--slice", "1",
+                            "--outputdir", str(out_dir),
+                            "--load-settings", f"{job_dir / 'machine.json'};{job_dir / 'process.json'}",
+                            "--load-filaments", str(job_dir / "filament.json"),
+                            "--allow-newer-file", str(model_path),
+                        ])
+                        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=SLICE_TIMEOUT_SEC, check=False)
+                        if proc.returncode != 0:
+                            raise RuntimeError((proc.stderr or proc.stdout or f"exit {proc.returncode}")[-1500:])
+                        gcode_files = list(out_dir.rglob("*.gcode"))
+                        if not gcode_files:
+                            raise RuntimeError("No .gcode output generated")
+                        gcode_bytes = gcode_files[0].read_bytes()
                     should_upload = bool(args.get("upload", False) or args.get("print_now", False))
                     if should_upload:
                         _moonraker_upload_gcode(out_name, gcode_bytes, print_now=bool(args.get("print_now", False)))

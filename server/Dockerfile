@@ -1,74 +1,45 @@
-FROM python:3.12-slim
+FROM ubuntu:26.04
 
-ARG ORCA_VERSION=v2.3.0
-ARG ORCA_APPIMAGE_URL=""
+ARG SLICER_CORE_TAG=slicer-core-v1
+ARG SLICER_BUNDLE_URL=""
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    USE_XVFB=1 \
-    ORCA_SLICER_BIN=/opt/orcaslicer/AppRun
+    USE_XVFB=0 \
+    NATIVE_SLICER_LIB=/opt/roamforge_slicer/libroamforge_slicer.so \
+    PATH="/opt/venv/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
-      jq \
-      xvfb \
-      libgl1 \
-      libegl1 \
+      python3 \
+      python3-venv \
+      libgmp10 \
+      libmpfr6 \
+      libstdc++6 \
+      zlib1g \
+      libssl3 \
+      libzstd1 \
       libgomp1 \
-      libgtk-3-0 \
-      libwebkit2gtk-4.1-0 \
-      libsecret-1-0 \
-      libxkbcommon0 \
-      libglib2.0-0 \
-      libdbus-1-3 \
-      fonts-dejavu-core \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+       /usr/share/doc \
+       /usr/share/man \
+       /usr/share/info \
+       /usr/share/locale
 
-# Download and extract the official OrcaSlicer Linux AppImage matching the container arch (amd64/arm64).
-ARG TARGETARCH
+# Download the prebuilt headless OrcaSlicer core (libslic3r) for Linux x64.
 RUN set -eux; \
-    URL="${ORCA_APPIMAGE_URL}"; \
+    URL="${SLICER_BUNDLE_URL}"; \
     if [ -z "${URL}" ]; then \
-      RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/OrcaSlicer/OrcaSlicer/releases/latest)"; \
-      if [ "${TARGETARCH}" = "arm64" ]; then \
-        URL="$(printf '%s' "${RELEASE_JSON}" \
-          | jq -r '.assets[] | select(.name | test("Linux.*AppImage$") and contains("aarch64")) | .browser_download_url' \
-          | head -n 1)"; \
-      else \
-        URL="$(printf '%s' "${RELEASE_JSON}" \
-          | jq -r '.assets[] | select(.name | test("Linux.*AppImage$") and (contains("aarch64") | not) and (contains("arm64") | not)) | .browser_download_url' \
-          | head -n 1)"; \
-      fi; \
+      URL="https://github.com/grimmdev/RoamForge/releases/download/${SLICER_CORE_TAG}/roamforge-slicer-linux-x64.tar.gz"; \
     fi; \
-    if [ -z "${URL}" ] || [ "${URL}" = "null" ]; then \
-      echo "Could not find OrcaSlicer Linux AppImage URL for TARGETARCH=${TARGETARCH}" >&2; \
-      exit 1; \
-    fi; \
-    curl -fsSL "${URL}" -o /tmp/orca.AppImage; \
-    chmod +x /tmp/orca.AppImage; \
-    cd /tmp && ./orca.AppImage --appimage-extract; \
-    mv /tmp/squashfs-root /opt/orcaslicer; \
-    rm -f /tmp/orca.AppImage; \
-    rm -rf \
-      /opt/orcaslicer/resources/hms \
-      /opt/orcaslicer/resources/tools \
-      /opt/orcaslicer/resources/i18n \
-      /opt/orcaslicer/resources/images \
-      /opt/orcaslicer/resources/fonts \
-      /opt/orcaslicer/resources/web \
-      /opt/orcaslicer/resources/textures \
-      /opt/orcaslicer/resources/handy_models \
-      /opt/orcaslicer/resources/calib \
-      /opt/orcaslicer/resources/tooltip \
-      /usr/share/icons \
-      /usr/share/doc \
-      /usr/share/man \
-      /usr/share/info \
-      /usr/share/locale
+    mkdir -p /opt/roamforge_slicer; \
+    curl -fsSL "${URL}" | tar -xz -C /opt/roamforge_slicer; \
+    ls -lh /opt/roamforge_slicer/libroamforge_slicer.so
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
 COPY app.py .
 COPY static ./static
 
