@@ -2,10 +2,10 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/grimmdev/RoamForge?label=release&style=flat-square)](https://github.com/grimmdev/RoamForge/releases/latest)
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web-blue?style=flat-square)](https://github.com/grimmdev/RoamForge/releases)
-[![Zapstore](https://img.shields.io/badge/Zapstore-Android-7C3AED?style=flat-square)](https://zapstore.dev)
-[![Scoop](https://img.shields.io/badge/Scoop-Windows-2563EB?style=flat-square)](#install)
-[![Homebrew](https://img.shields.io/badge/Homebrew-macOS-F59E0B?style=flat-square)](#install)
-[![AltStore / SideStore](https://img.shields.io/badge/AltStore%20%2F%20SideStore-iOS-0EA5E9?style=flat-square)](#install)
+[![Zapstore](https://img.shields.io/badge/Zapstore-Android-7C3AED?style=flat-square)](https://zapstore.dev/apps/io.grimmdev.roamforge)
+[![Scoop](https://img.shields.io/badge/Scoop-Windows-2563EB?style=flat-square)](https://github.com/grimmdev/RoamForge/blob/master/bucket/roamforge.json)
+[![Homebrew](https://img.shields.io/badge/Homebrew-macOS-F59E0B?style=flat-square)](https://github.com/grimmdev/RoamForge/blob/master/Casks/roamforge.rb)
+[![AltStore / SideStore](https://img.shields.io/badge/AltStore%20%2F%20SideStore-iOS-0EA5E9?style=flat-square)](https://raw.githubusercontent.com/grimmdev/RoamForge/master/altstore.json)
 [![Server Image](https://img.shields.io/badge/docker-ghcr.io%2Fgrimmdev%2Froamforge--server-2496ED?style=flat-square)](https://github.com/grimmdev/RoamForge/pkgs/container/roamforge-server)
 [![GitHub](https://img.shields.io/badge/source-GitHub-181717?style=flat-square)](https://github.com/grimmdev/RoamForge)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
@@ -15,7 +15,7 @@
 
 RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, Linux, macOS, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
 
-<a href="https://zapstore.dev">
+<a href="https://zapstore.dev/apps/io.grimmdev.roamforge">
   <img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="48">
 </a>
 
@@ -62,7 +62,7 @@ The build plate viewport uses a cross-platform Rust + `wgpu` GPU 3D renderer on 
 ## Install
 
 - **All platforms (including Linux):** [GitHub Releases](https://github.com/grimmdev/RoamForge/releases/latest)
-- **Android (Zapstore):** Install from [Zapstore](https://zapstore.dev) (`io.grimmdev.roamforge`).
+- **Android (Zapstore):** Install from [Zapstore](https://zapstore.dev/apps/io.grimmdev.roamforge) (`io.grimmdev.roamforge`).
 - **Windows (Scoop):**
   ```powershell
   scoop bucket add roamforge https://github.com/grimmdev/RoamForge
