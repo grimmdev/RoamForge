@@ -540,39 +540,6 @@ jobs:
             dist/roamforge-linux-x64.tar.gz
           generate_release_notes: true
 
-  publish-zapstore:
-    name: Publish to Zapstore
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [publish-release]
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check Zapstore secret
-        id: zapstore-check
-        env:
-          SIGN_WITH: ${{ secrets.ZAPSTORE_NSEC }}
-        run: |
-          if [ -n "$SIGN_WITH" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::ZAPSTORE_NSEC secret not set; skipping Zapstore publish."
-          fi
-
-      - name: Install zsp
-        if: steps.zapstore-check.outputs.enabled == 'true'
-        run: |
-          curl -fsSL "https://github.com/zapstore/zsp/releases/download/v2.2.0/zsp-2.2.0-linux-amd64" -o /usr/local/bin/zsp
-          chmod +x /usr/local/bin/zsp
-
-      - name: Publish release to Zapstore
-        if: steps.zapstore-check.outputs.enabled == 'true'
-        env:
-          SIGN_WITH: ${{ secrets.ZAPSTORE_NSEC }}
-        run: zsp publish -q --json
-
   update-manifests:
     name: Update Scoop, Homebrew, and AltStore Manifests
     if: startsWith(github.ref, 'refs/tags/v')
