@@ -127,9 +127,9 @@ jobs:
           python3 -c '
           for rel in ("deps/GMP/GMP.cmake", "deps/MPFR/MPFR.cmake"):
               open("_orca_headless_src/" + rel, "w").write("# stubbed: using system libgmp-dev/libmpfr-dev\n")
-          p = "_orca_headless_src/deps/CGAL/CGAL.cmake"
-          s = open(p).read().replace("dep_GMP", "").replace("dep_MPFR", "")
-          open(p, "w").write(s)
+          for rel in ("deps/CGAL/CGAL.cmake", "deps/Eigen/Eigen.cmake"):
+              p = "_orca_headless_src/" + rel
+              open(p, "w").write(open(p).read().replace("dep_GMP", "").replace("dep_MPFR", ""))
           '
           cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/linux_deps"
           cmake --build _orca_build_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
@@ -225,9 +225,9 @@ jobs:
           python3 -c '
           for rel in ("deps/GMP/GMP.cmake", "deps/MPFR/MPFR.cmake"):
               open("_orca_headless_src/" + rel, "w").write("# stubbed: using Termux prebuilt GMP/MPFR\n")
-          p = "_orca_headless_src/deps/CGAL/CGAL.cmake"
-          s = open(p).read().replace("dep_GMP", "").replace("dep_MPFR", "")
-          open(p, "w").write(s)
+          for rel in ("deps/CGAL/CGAL.cmake", "deps/Eigen/Eigen.cmake"):
+              p = "_orca_headless_src/" + rel
+              open(p, "w").write(open(p).read().replace("dep_GMP", "").replace("dep_MPFR", ""))
           '
           cmake -S _orca_headless_src/deps -B _orca_build_android_deps -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
@@ -327,7 +327,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install build tools
-        run: brew install cmake ninja autoconf automake libtool pkg-config
+        run: brew install cmake ninja autoconf automake libtool pkg-config gmp mpfr
 
       - name: Restore cached macOS deps
         id: cache-deps
@@ -342,8 +342,16 @@ jobs:
       - name: Build minimal headless macOS deps (on cache miss)
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
+          # Use Homebrew's gmp/mpfr instead of compiling GMP/MPFR from scratch
+          python3 -c '
+          for rel in ("deps/GMP/GMP.cmake", "deps/MPFR/MPFR.cmake"):
+              open("_orca_headless_src/" + rel, "w").write("# stubbed: using Homebrew gmp/mpfr\n")
+          for rel in ("deps/CGAL/CGAL.cmake", "deps/Eigen/Eigen.cmake"):
+              p = "_orca_headless_src/" + rel
+              open(p, "w").write(open(p).read().replace("dep_GMP", "").replace("dep_MPFR", ""))
+          '
           cmake -S _orca_headless_src/deps -B _orca_build_macos_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/macos_deps"
-          cmake --build _orca_build_macos_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
+          cmake --build _orca_build_macos_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
 
       - name: Build stripped libroamforge_slicer.dylib
         run: |
