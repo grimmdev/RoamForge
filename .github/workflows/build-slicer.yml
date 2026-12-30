@@ -488,12 +488,16 @@ jobs:
           target_link_options(roamforge_slicer_ffi PRIVATE -Wl,-dead_strip)
           """
           open(p, "w", encoding="utf-8").write(s)
+          p3 = "_orca_headless_src/src/libslic3r/CMakeLists.txt"
+          txt3 = open(p3, "r", encoding="utf-8").read()
+          open(p3, "w", encoding="utf-8").write(txt3.replace("set(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")", "if(NOT OpenCASCADE_DIR)\nset(OpenCASCADE_DIR \"${CMAKE_PREFIX_PATH}/lib/cmake/occt\")\nendif()", 1))
           '
           GMP_PREFIX="$(brew --prefix gmp)"
           MPFR_PREFIX="$(brew --prefix mpfr)"
           OPENSSL_PREFIX="$(brew --prefix openssl@3)"
           cmake -S _orca_headless_src -B _orca_build_macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF \
             -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/macos_deps/usr/local;$GMP_PREFIX;$MPFR_PREFIX" \
+            -DOpenCASCADE_DIR="$PWD/_orca_headless/macos_deps/usr/local/lib/cmake/occt" \
             -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
             -DGMP_INCLUDE_DIR="$GMP_PREFIX/include" -DGMP_LIBRARIES="$GMP_PREFIX/lib/libgmp.dylib" \
             -DMPFR_INCLUDE_DIR="$MPFR_PREFIX/include" -DMPFR_LIBRARIES="$MPFR_PREFIX/lib/libmpfr.dylib" \
