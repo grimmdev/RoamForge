@@ -303,6 +303,52 @@ jobs:
         run: |
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "roamforge-windows-x64.zip" -Force
 
+      - name: Check SignPath secrets
+        id: signpath-check
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+        run: |
+          if ($env:SIGNPATH_API_TOKEN -and $env:SIGNPATH_ORGANIZATION_ID) {
+            "enabled=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "enabled=false" >> $env:GITHUB_OUTPUT
+            Write-Warning "SignPath secrets not configured; publishing unsigned Windows archive."
+          }
+
+      - name: Upload unsigned Windows archive for optional SignPath signing
+        id: upload-win-unsigned
+        if: steps.signpath-check.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-windows-x64-unsigned
+          path: roamforge-windows-x64.zip
+
+      - name: Sign Windows release with SignPath (when configured)
+        if: steps.signpath-check.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG || 'roamforge' }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-win-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-win
+
+      - name: Replace archive with SignPath-signed output (when signed)
+        if: steps.signpath-check.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path signed-win -Filter "*.zip" | Select-Object -First 1
+          if ($null -ne $signed) {
+            Copy-Item -Force $signed.FullName "roamforge-windows-x64.zip"
+            Write-Host "Using SignPath-signed archive: $($signed.Name)"
+          } else {
+            Write-Warning "SignPath output directory contained no zip; keeping original archive."
+          }
+
       - uses: actions/upload-artifact@v7
         with:
           name: roamforge-windows-x64
