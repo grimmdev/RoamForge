@@ -43,11 +43,13 @@ jobs:
         run: |
           git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
 
+      - name: Setup MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Build minimal headless deps (on cache miss)
         if: steps.cache-deps.outputs.cache-hit != 'true'
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           set "PATH=C:\Strawberry\perl\bin;%PATH%"
           cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="%CD:\=/%/_orca_headless/win_deps"
           cmake --build _orca_build_deps --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
@@ -73,7 +75,7 @@ jobs:
           '''
           open(p, 'w', encoding='utf-8').write(s)
           "@
-          cmd /c "call `"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S _orca_headless_src -B _orca_build_win -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH=%CD:\=/%/_orca_headless/win_deps/usr/local && cmake --build _orca_build_win --target roamforge_slicer_ffi"
+          cmd /c "cmake -S _orca_headless_src -B _orca_build_win -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH=%CD:\=/%/_orca_headless/win_deps/usr/local && cmake --build _orca_build_win --target roamforge_slicer_ffi"
           New-Item -ItemType Directory -Force dist-slicer-win | Out-Null
           Copy-Item _orca_build_win/roamforge_slicer.dll dist-slicer-win/
           Copy-Item _orca_headless/win_deps/usr/local/bin/libgmp-10.dll dist-slicer-win/
@@ -118,7 +120,7 @@ jobs:
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           cmake -S _orca_headless_src/deps -B _orca_build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/linux_deps"
-          cmake --build _orca_build_deps --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
+          cmake --build _orca_build_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_GMP dep_MPFR dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
 
       - name: Build stripped libroamforge_slicer.so
         run: |
@@ -211,7 +213,13 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$PWD/_orca_headless_src/android_arm64_toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
             -DDESTDIR="$PWD/_orca_headless/android_deps"
-          cmake --build _orca_build_android_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
+          cmake --build _orca_build_android_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
+          # Download header-only CGAL 6.2 directly (avoids rebuilding GMP/MPFR; Termux provides both)
+          curl -fsSL https://github.com/CGAL/cgal/releases/download/v6.2/CGAL-6.2.tar.xz -o /tmp/CGAL-6.2.tar.xz
+          mkdir -p /tmp/cgal_build
+          tar -xf /tmp/CGAL-6.2.tar.xz -C /tmp/cgal_build --strip-components=1
+          cmake -S /tmp/cgal_build -B /tmp/cgal_cmake -G Ninja -DCMAKE_INSTALL_PREFIX="$DEST" -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/cgal_cmake --target install
 
       - name: Build stripped Android arm64 libroamforge_slicer.so bundle
         run: |
