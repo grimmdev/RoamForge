@@ -352,8 +352,8 @@ jobs:
           name: roamforge-linux-x64
           path: roamforge-linux-x64.tar.gz
 
-  build-macos:
-    name: Build macOS
+  build-apple:
+    name: Build Apple (macOS + iOS)
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: test
     runs-on: macos-latest
@@ -369,8 +369,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.pub-cache
-          key: pub-macos-${{ hashFiles('pubspec.lock') }}
-          restore-keys: pub-macos-
+          key: pub-apple-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-apple-
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -386,10 +386,13 @@ jobs:
       - name: Build Rust wgpu renderer for macOS
         run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
 
-      - name: Ensure macOS platform scaffolding
+      - name: Ensure macOS and iOS platform scaffolding
         run: |
           if [ ! -d macos ]; then
             flutter create --platforms=macos --org dev.grimm --project-name roamforge .
+          fi
+          if [ ! -d ios ]; then
+            flutter create --platforms=ios --org dev.grimm --project-name roamforge .
           fi
           for f in macos/Runner/Release.entitlements macos/Runner/DebugProfile.entitlements; do
             if [ -f "$f" ] && ! grep -q "com.apple.security.network.client" "$f"; then
@@ -398,25 +401,43 @@ jobs:
           done
 
       - run: flutter pub get
-      - run: flutter build macos --release
 
-      - name: Bundle Rust wgpu renderer
+      - name: Build macOS release app
+        run: flutter build macos --release
+
+      - name: Bundle Rust wgpu renderer into macOS app
         run: cp native/roamforge_renderer/target/release/libroamforge_renderer.dylib build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/libroamforge_renderer.dylib
 
       - name: Package macOS release zip
         run: |
           ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/roamforge.app roamforge-macos.zip
 
+      - name: Build unsigned iOS release IPA
+        run: |
+          flutter build ios --release --no-codesign
+          rm -rf Payload roamforge-ios-unsigned.ipa
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r -y roamforge-ios-unsigned.ipa Payload
+          rm -rf Payload
+
       - uses: actions/upload-artifact@v7
         with:
           name: roamforge-macos
           path: roamforge-macos.zip
 
-      - name: Attach macOS build to GitHub Release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-ios-unsigned
+          path: roamforge-ios-unsigned.ipa
+
+      - name: Attach Apple builds to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: roamforge-macos.zip
+          files: |
+            roamforge-macos.zip
+            roamforge-ios-unsigned.ipa
 
   publish-release:
     name: Publish GitHub Release
