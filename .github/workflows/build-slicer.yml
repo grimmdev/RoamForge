@@ -11,6 +11,10 @@ on:
         description: "Persistent release tag to publish prebuilt slicer bundles to"
         required: false
         default: "slicer-core-v1"
+      platforms:
+        description: "Comma-separated platforms to build (all, windows, linux, android, macos)"
+        required: false
+        default: "all"
   push:
     branches: [master]
     paths:
@@ -23,17 +27,19 @@ permissions:
 env:
   ORCA_REF: ${{ github.event.inputs.orca_ref || 'main' }}
   SLICER_TAG: ${{ github.event.inputs.release_tag || 'slicer-core-v1' }}
+  PLATFORMS: ${{ github.event.inputs.platforms || 'all' }}
 
 jobs:
   build-slicer-windows:
     name: Build Windows x64 libslic3r DLL
+    if: ${{ (github.event.inputs.platforms || 'all') == 'all' || contains(github.event.inputs.platforms || 'all', 'windows') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore cached Windows deps
+      - name: Restore Phase 1 cache (Windows deps)
         id: cache-deps
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: _orca_headless/win_deps
           key: slicer-win-deps-${{ env.ORCA_REF }}-v1
@@ -47,12 +53,28 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build minimal headless deps (on cache miss)
+        id: build-deps
         if: steps.cache-deps.outputs.cache-hit != 'true'
         shell: cmd
         run: |
           set "PATH=C:\Strawberry\perl\bin;%PATH%"
           cmake -S "${{ runner.temp }}/_orca_headless_src/deps" -B "${{ runner.temp }}/_orca_headless_src/build_deps" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="%CD:\=/%/_orca_headless/win_deps"
           cmake --build "${{ runner.temp }}/_orca_headless_src/build_deps" --target dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV dep_OpenSSL dep_CURL
+
+      - name: Save Phase 1 cache (Windows deps)
+        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_headless/win_deps
+          key: slicer-win-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Restore Phase 2 cache (Windows objects)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/_orca_build_win
+          key: slicer-win-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            slicer-win-obj-${{ env.ORCA_REF }}-
 
       - name: Patch headless CMake guards and build roamforge_slicer.dll
         shell: pwsh
@@ -88,6 +110,13 @@ jobs:
           Copy-Item _orca_headless/win_deps/usr/local/bin/libmpfr-4.dll dist-slicer-win/
           Compress-Archive -Path dist-slicer-win/* -DestinationPath roamforge-slicer-windows-x64.zip -Force
 
+      - name: Save Phase 2 cache (Windows objects)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/_orca_build_win
+          key: slicer-win-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - uses: actions/upload-artifact@v7
         with:
           name: roamforge-slicer-windows-x64
@@ -103,6 +132,7 @@ jobs:
 
   build-slicer-linux:
     name: Build Linux x64 libslic3r SO
+    if: ${{ (github.event.inputs.platforms || 'all') == 'all' || contains(github.event.inputs.platforms || 'all', 'linux') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,9 +142,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential autoconf automake libtool pkg-config m4 curl libssl-dev libcurl4-openssl-dev zlib1g-dev libgmp-dev libmpfr-dev libx11-dev libxt-dev libgl1-mesa-dev libdbus-1-dev
 
-      - name: Restore cached Linux deps
+      - name: Restore Phase 1 cache (Linux deps)
         id: cache-deps
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: _orca_headless/linux_deps
           key: slicer-linux-deps-${{ env.ORCA_REF }}-v1
@@ -123,6 +153,7 @@ jobs:
         run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
 
       - name: Build minimal headless Linux deps (on cache miss)
+        id: build-deps
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           # Use Ubuntu's libgmp-dev / libmpfr-dev instead of compiling GMP/MPFR from scratch
@@ -136,6 +167,21 @@ jobs:
           '
           cmake -S _orca_headless_src/deps -B _orca_headless_src/build_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/linux_deps"
           cmake --build _orca_headless_src/build_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
+
+      - name: Save Phase 1 cache (Linux deps)
+        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_headless/linux_deps
+          key: slicer-linux-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Restore Phase 2 cache (Linux objects)
+        uses: actions/cache/restore@v4
+        with:
+          path: _orca_build_linux
+          key: slicer-linux-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            slicer-linux-obj-${{ env.ORCA_REF }}-
 
       - name: Build stripped libroamforge_slicer.so
         run: |
@@ -153,6 +199,7 @@ jobs:
           set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
           target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
           target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
+          target_link_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_PREFIX_PATH}/lib")
           target_link_options(roamforge_slicer_ffi PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
           """
           open(p, "w", encoding="utf-8").write(s)
@@ -165,6 +212,13 @@ jobs:
           cp _orca_build_linux/libroamforge_slicer.so dist-slicer-linux/libroamforge_slicer.so
           strip --strip-all dist-slicer-linux/libroamforge_slicer.so
           tar -czf roamforge-slicer-linux-x64.tar.gz -C dist-slicer-linux .
+
+      - name: Save Phase 2 cache (Linux objects)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_build_linux
+          key: slicer-linux-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/upload-artifact@v7
         with:
@@ -181,13 +235,14 @@ jobs:
 
   build-slicer-android:
     name: Build Android arm64-v8a libslic3r SO
+    if: ${{ (github.event.inputs.platforms || 'all') == 'all' || contains(github.event.inputs.platforms || 'all', 'android') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore cached Android arm64 deps
+      - name: Restore Phase 1 cache (Android arm64 deps)
         id: cache-deps
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: _orca_headless/android_deps
           key: slicer-android-arm64-deps-${{ env.ORCA_REF }}-v1
@@ -207,6 +262,7 @@ jobs:
           EOF
 
       - name: Build Android arm64 deps & fetch Termux GMP/MPFR/OpenSSL/CURL (on cache miss)
+        id: build-deps
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
@@ -264,6 +320,21 @@ jobs:
           cmake -S /tmp/cgal_build -B /tmp/cgal_cmake -G Ninja -DCMAKE_INSTALL_PREFIX="$DEST" -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/cgal_cmake --target install
 
+      - name: Save Phase 1 cache (Android arm64 deps)
+        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_headless/android_deps
+          key: slicer-android-arm64-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Restore Phase 2 cache (Android arm64 objects)
+        uses: actions/cache/restore@v4
+        with:
+          path: _orca_build_android
+          key: slicer-android-arm64-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            slicer-android-arm64-obj-${{ env.ORCA_REF }}-
+
       - name: Build stripped Android arm64 libroamforge_slicer.so bundle
         run: |
           set -euo pipefail
@@ -289,6 +360,7 @@ jobs:
           set_target_properties(roamforge_slicer_ffi PROPERTIES OUTPUT_NAME "roamforge_slicer")
           target_link_libraries(roamforge_slicer_ffi PRIVATE libslic3r)
           target_include_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
+          target_link_directories(roamforge_slicer_ffi PRIVATE "${CMAKE_PREFIX_PATH}/lib")
           target_link_options(roamforge_slicer_ffi PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
           """
           open(p, "w", encoding="utf-8").write(s)
@@ -326,6 +398,13 @@ jobs:
           ls -lh dist-slicer-android/
           tar -czf roamforge-slicer-android-arm64-v8a.tar.gz -C dist-slicer-android .
 
+      - name: Save Phase 2 cache (Android arm64 objects)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_build_android
+          key: slicer-android-arm64-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - uses: actions/upload-artifact@v7
         with:
           name: roamforge-slicer-android-arm64-v8a
@@ -341,6 +420,7 @@ jobs:
 
   build-slicer-macos:
     name: Build macOS libslic3r dylib
+    if: ${{ (github.event.inputs.platforms || 'all') == 'all' || contains(github.event.inputs.platforms || 'all', 'macos') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -348,9 +428,9 @@ jobs:
       - name: Install build tools
         run: brew install cmake ninja autoconf automake libtool pkg-config gmp mpfr openssl@3
 
-      - name: Restore cached macOS deps
+      - name: Restore Phase 1 cache (macOS deps)
         id: cache-deps
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: _orca_headless/macos_deps
           key: slicer-macos-deps-${{ env.ORCA_REF }}-v1
@@ -359,6 +439,7 @@ jobs:
         run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
 
       - name: Build minimal headless macOS deps (on cache miss)
+        id: build-deps
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           # Use Homebrew's gmp/mpfr instead of compiling GMP/MPFR from scratch
@@ -372,6 +453,21 @@ jobs:
           '
           cmake -S _orca_headless_src/deps -B _orca_headless_src/build_macos_deps -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DDESTDIR="$PWD/_orca_headless/macos_deps"
           cmake --build _orca_headless_src/build_macos_deps --target dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
+
+      - name: Save Phase 1 cache (macOS deps)
+        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_headless/macos_deps
+          key: slicer-macos-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Restore Phase 2 cache (macOS objects)
+        uses: actions/cache/restore@v4
+        with:
+          path: _orca_build_macos
+          key: slicer-macos-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            slicer-macos-obj-${{ env.ORCA_REF }}-
 
       - name: Build stripped libroamforge_slicer.dylib
         run: |
@@ -401,11 +497,18 @@ jobs:
             -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
             -DGMP_INCLUDE_DIR="$GMP_PREFIX/include" -DGMP_LIBRARIES="$GMP_PREFIX/lib/libgmp.dylib" \
             -DMPFR_INCLUDE_DIR="$MPFR_PREFIX/include" -DMPFR_LIBRARIES="$MPFR_PREFIX/lib/libmpfr.dylib" \
-            -DCMAKE_CXX_FLAGS="-I$GMP_PREFIX/include -I$MPFR_PREFIX/include -include boost/multiprecision/gmp.hpp"
+            -DCMAKE_CXX_FLAGS="-I$GMP_PREFIX/include -I$MPFR_PREFIX/include -DCGAL_USE_GMP=1 -DCGAL_USE_MPFR=1"
           cmake --build _orca_build_macos --target roamforge_slicer_ffi
           cp _orca_build_macos/libroamforge_slicer.dylib dist-slicer-macos/libroamforge_slicer.dylib
           strip -x dist-slicer-macos/libroamforge_slicer.dylib
           tar -czf roamforge-slicer-macos.tar.gz -C dist-slicer-macos .
+
+      - name: Save Phase 2 cache (macOS objects)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_build_macos
+          key: slicer-macos-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/upload-artifact@v7
         with:
