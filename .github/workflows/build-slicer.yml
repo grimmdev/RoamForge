@@ -110,7 +110,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential autoconf automake libtool pkg-config m4 curl libssl-dev libcurl4-openssl-dev zlib1g-dev libgmp-dev libmpfr-dev libx11-dev libxt-dev libgl1-mesa-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential autoconf automake libtool pkg-config m4 curl libssl-dev libcurl4-openssl-dev zlib1g-dev libgmp-dev libmpfr-dev libx11-dev libxt-dev libgl1-mesa-dev libdbus-1-dev
 
       - name: Restore cached Linux deps
         id: cache-deps
@@ -253,8 +253,10 @@ jobs:
             -DBUILD_JPEG=OFF -DBUILD_PNG=OFF -DBUILD_TIFF=OFF -DBUILD_WEBP=OFF -DBUILD_OPENEXR=OFF -DBUILD_OPENJPEG=OFF \
             -DWITH_JPEG=OFF -DWITH_PNG=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF -DWITH_OPENEXR=OFF -DWITH_OPENJPEG=OFF -DWITH_QUIRC=OFF
           cmake --build /tmp/opencv_build --target install
-          # Copy Android OpenCV headers into $DEST/include so libslic3r always finds opencv2/*.hpp
+          # Copy Android OpenCV headers & static libs into $DEST/{include,lib} so libslic3r always finds and links opencv_world
           cp -r "$DEST/sdk/native/jni/include/opencv2" "$DEST/include/"
+          cp -f "$DEST/sdk/native/staticlibs/arm64-v8a/"*.a "$DEST/lib/"
+          cp -f "$DEST/sdk/native/3rdparty/libs/arm64-v8a/"*.a "$DEST/lib/" 2>/dev/null || true
           # Download header-only CGAL 6.2 directly (avoids rebuilding GMP/MPFR; Termux provides both)
           curl -fsSL https://github.com/CGAL/cgal/releases/download/v6.2/CGAL-6.2.tar.xz -o /tmp/CGAL-6.2.tar.xz
           mkdir -p /tmp/cgal_build
@@ -268,6 +270,10 @@ jobs:
           DEST="$PWD/_orca_headless/android_deps/usr/local"
           if [ -d "$DEST/sdk/native/jni/include/opencv2" ] && [ ! -d "$DEST/include/opencv2" ]; then
             cp -r "$DEST/sdk/native/jni/include/opencv2" "$DEST/include/"
+          fi
+          if [ -d "$DEST/sdk/native/staticlibs/arm64-v8a" ]; then
+            cp -f "$DEST/sdk/native/staticlibs/arm64-v8a/"*.a "$DEST/lib/"
+            cp -f "$DEST/sdk/native/3rdparty/libs/arm64-v8a/"*.a "$DEST/lib/" 2>/dev/null || true
           fi
           mkdir -p _orca_headless_src/roamforge_cli dist-slicer-android
           cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
@@ -387,7 +393,15 @@ jobs:
           """
           open(p, "w", encoding="utf-8").write(s)
           '
-          cmake -S _orca_headless_src -B _orca_build_macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/macos_deps/usr/local" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          GMP_PREFIX="$(brew --prefix gmp)"
+          MPFR_PREFIX="$(brew --prefix mpfr)"
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          cmake -S _orca_headless_src -B _orca_build_macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF \
+            -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/macos_deps/usr/local;$GMP_PREFIX;$MPFR_PREFIX" \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
+            -DGMP_INCLUDE_DIR="$GMP_PREFIX/include" -DGMP_LIBRARIES="$GMP_PREFIX/lib/libgmp.dylib" \
+            -DMPFR_INCLUDE_DIR="$MPFR_PREFIX/include" -DMPFR_LIBRARIES="$MPFR_PREFIX/lib/libmpfr.dylib" \
+            -DCMAKE_CXX_FLAGS="-I$GMP_PREFIX/include -I$MPFR_PREFIX/include -include boost/multiprecision/gmp.hpp"
           cmake --build _orca_build_macos --target roamforge_slicer_ffi
           cp _orca_build_macos/libroamforge_slicer.dylib dist-slicer-macos/libroamforge_slicer.dylib
           strip -x dist-slicer-macos/libroamforge_slicer.dylib
