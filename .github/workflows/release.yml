@@ -195,19 +195,21 @@ jobs:
             -o ../../android/app/src/main/jniLibs \
             build --release
 
-      - name: Fetch prebuilt headless slicer core (android-arm64-v8a)
+      - name: Fetch prebuilt headless slicer core (all Android ABIs)
         run: |
           set -euo pipefail
-          OUT="android/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$OUT"
-          URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-android-arm64-v8a.tar.gz"
-          if curl -fsSL "$URL" -o /tmp/slicer-android.tar.gz; then
-            tar -xzf /tmp/slicer-android.tar.gz -C "$OUT"
-            chmod 755 "$OUT"/*.so
-            ls -lh "$OUT"
-          else
-            echo "::warning::Prebuilt slicer-core-v1 bundle not found yet; Android release will build without built-in libslic3r."
-          fi
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            OUT="android/app/src/main/jniLibs/$ABI"
+            mkdir -p "$OUT"
+            URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-android-${ABI}.tar.gz"
+            if curl -fsSL "$URL" -o "/tmp/slicer-android-${ABI}.tar.gz"; then
+              tar -xzf "/tmp/slicer-android-${ABI}.tar.gz" -C "$OUT"
+              chmod 755 "$OUT"/*.so || true
+              ls -lh "$OUT"
+            else
+              echo "::warning::Prebuilt slicer-core-v1 bundle for $ABI not found yet; $ABI APK will fall back to remote/server slicing."
+            fi
+          done
 
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi
