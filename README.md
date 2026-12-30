@@ -55,42 +55,38 @@ RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D 
 
 ## Slicing
 
-RoamForge uses a built-in headless OrcaSlicer (`libslic3r`) library bundled directly inside the app and server image—no Ubuntu `proot` runtime, no ~1 GB AppImage download, and no separate OrcaSlicer install needed:
+RoamForge uses a built-in headless OrcaSlicer library bundled directly inside the app and server image. There is no Ubuntu runtime, no large AppImage download, and no separate OrcaSlicer install needed:
 
-1. **Built-in on-device slicing (Android `arm64-v8a`, Windows, Linux, macOS):** Slices locally in the background using the bundled native library and your selected FlashForge printer, filament, and quality profiles.
-2. **RoamForge Server (Docker / Web / remote slicing):** The Docker image in [server/README.md](server/README.md) bundles the same native slicer library along with the full web UI and optional MCP endpoint. Mobile, desktop, and web clients can point to it under **Slice Settings > Machine & Profile**.
+1. **Built-in on-device slicing:** Slices locally in the background on Android `arm64-v8a`, Windows, Linux, and macOS using the bundled native library and your selected FlashForge printer, filament, and quality profiles.
+2. **RoamForge Server:** The Docker image in [server/README.md](server/README.md) bundles the same native slicer library along with the full web UI and optional MCP endpoint. Mobile, desktop, and web clients can point to it under **Slice Settings > Machine & Profile**.
 
 The build plate viewport uses a cross-platform Rust + `wgpu` GPU 3D renderer by default on native platforms, with a Canvas 2D fallback. You can also open already-sliced G-code files to preview layers and upload them to your printer.
 
 ## Install
 
-- **All platforms (including Linux `.tar.gz`):** Download directly from [GitHub Releases](https://github.com/grimmdev/RoamForge/releases/latest).
-- **Android — Zapstore:** Install from [zapstore.dev/apps/io.grimmdev.roamforge](https://zapstore.dev/apps/io.grimmdev.roamforge) (`io.grimmdev.roamforge`). Updates automatically when new releases are published.
-- **Windows — Scoop:**
+- **All platforms:** Download directly from [GitHub Releases](https://github.com/grimmdev/RoamForge/releases/latest), including Linux `.tar.gz`.
+- **Android on Zapstore:** Install from [zapstore.dev/apps/io.grimmdev.roamforge](https://zapstore.dev/apps/io.grimmdev.roamforge) using package `io.grimmdev.roamforge`. Updates automatically when new releases are published.
+- **Windows on Scoop:**
   ```powershell
   scoop bucket add roamforge https://github.com/grimmdev/RoamForge
   scoop install roamforge
   ```
   Update later with `scoop update roamforge`.
-- **Windows — WinGet:** Submission pending review ([PR #522302](https://github.com/microsoft/winget-pkgs/pull/522302)). Once merged, install with:
-  ```powershell
-  winget install grimmdev.RoamForge
-  ```
-- **macOS — Homebrew Cask:**
+- **macOS on Homebrew Cask:**
   ```bash
   brew tap grimmdev/roamforge https://github.com/grimmdev/RoamForge
   brew install --cask roamforge
   ```
   Because macOS builds are currently unsigned, you may need to allow the app once in **System Settings > Privacy & Security** on first launch.
-- **iOS — AltStore / SideStore:** Open AltStore or SideStore, go to **Sources > +**, and add:
+- **iOS on AltStore or SideStore:** Open AltStore or SideStore, go to **Sources > +**, and add:
   ```
   https://raw.githubusercontent.com/grimmdev/RoamForge/master/altstore.json
   ```
-  Then install **RoamForge** (sideloaded with your own Apple ID).
+  Then install **RoamForge** using your own Apple ID.
 
 ## First Run
 
-On first launch, RoamForge checks for the FlashForge printer profile bundle. Old local slicer environments (`proot` / downloaded AppImage) are cleaned up automatically during migration. You can re-check for profile updates anytime under **Settings > Dependencies & Updates**.
+On first launch, RoamForge checks for the FlashForge printer profile bundle. Old local slicer environments are cleaned up automatically during migration. You can re-check for profile updates anytime under **Settings > Dependencies & Updates**.
 
 ## Running the Server with Docker
 
