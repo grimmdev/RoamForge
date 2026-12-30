@@ -16,18 +16,10 @@
 RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, Linux, macOS, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
 
 <p>
-  <a href="https://zapstore.dev/apps/io.grimmdev.roamforge">
-    <img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="48">
-  </a>
-  <a href="https://github.com/grimmdev/RoamForge/blob/master/bucket/roamforge.json">
-    <img src="docs/badges/scoop.svg" alt="Install with Scoop" height="48">
-  </a>
-  <a href="https://github.com/grimmdev/RoamForge/blob/master/Casks/roamforge.rb">
-    <img src="docs/badges/homebrew.svg" alt="Install with Homebrew" height="48">
-  </a>
-  <a href="https://raw.githubusercontent.com/grimmdev/RoamForge/master/altstore.json">
-    <img src="docs/badges/altstore.svg" alt="Get it on AltStore" height="48">
-  </a>
+  <a href="https://zapstore.dev/apps/io.grimmdev.roamforge"><img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="48"></a>
+  <a href="https://github.com/grimmdev/RoamForge/blob/master/bucket/roamforge.json"><img src="docs/badges/scoop.svg" alt="Install with Scoop" height="48"></a>
+  <a href="https://github.com/grimmdev/RoamForge/blob/master/Casks/roamforge.rb"><img src="docs/badges/homebrew.svg" alt="Install with Homebrew" height="48"></a>
+  <a href="https://raw.githubusercontent.com/grimmdev/RoamForge/master/altstore.json"><img src="docs/badges/altstore.svg" alt="Get it on AltStore" height="48"></a>
 </p>
 
 ## Screenshots
