@@ -1,6 +1,6 @@
 cask "roamforge" do
-  version "1.5.1"
-  sha256 :no_check
+  version "1.5.2"
+  sha256 "28103f3f0937278954522921e02938675a45878923ad37d5a75185e8f3ccefb0"
 
   url "https://github.com/grimmdev/RoamForge/releases/download/v#{version}/roamforge-macos.zip"
   name "RoamForge"
