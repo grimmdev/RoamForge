@@ -11,6 +11,10 @@
 
 RoamForge is a cross-platform app for controlling and slicing for FlashForge 3D printers on Android, Windows, Linux, macOS, and Web. It works with both Klipper/Moonraker setups (like Z-Mod) and unmodified stock FlashForge printers over your local network.
 
+<a href="https://zapstore.dev">
+  <img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="48">
+</a>
+
 ## Screenshots
 
 | Home | Control |
