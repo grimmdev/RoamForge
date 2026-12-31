@@ -1079,8 +1079,37 @@ brew install --cask roamforge</pre>
 
       var baseSegments = buildToolpath();
       var totalPerLayer = baseSegments.length;
-      var totalSteps = totalPerLayer * LAYERS;
-      var curStep = 0;
+
+      // Build continuous arc-length timeline (extrude + smooth travel moves) across all layers
+      var moves = [];
+      var cumDist = 0;
+      var prevX = 60, prevY = 120;
+      var TRAVEL_WEIGHT = 0.55; // travels glide faster than extrusion
+
+      for (var li = 0; li < LAYERS; li++) {
+        var yOffL = li * LAYER_STEP;
+        for (var si = 0; si < totalPerLayer; si++) {
+          var seg = baseSegments[si];
+          var sx = seg.x1, sy = seg.y - yOffL;
+          var ex = seg.x2, ey = seg.y - yOffL;
+          var tDist = Math.hypot(sx - prevX, sy - prevY);
+          if (tDist > 1.5) {
+            var tw = tDist * TRAVEL_WEIGHT;
+            moves.push({ kind: 'travel', layer: li, x1: prevX, y1: prevY, x2: sx, y2: sy, d0: cumDist, d1: cumDist + tw });
+            cumDist += tw;
+          }
+          var eDist = Math.max(4, Math.hypot(ex - sx, ey - sy));
+          moves.push({ kind: 'extrude', layer: li, segIdx: si, seg: seg, yOff: yOffL, x1: sx, y1: sy, x2: ex, y2: ey, d0: cumDist, d1: cumDist + eDist });
+          cumDist += eDist;
+          prevX = ex;
+          prevY = ey;
+        }
+      }
+
+      var curDist = 0;
+      var lastTs = 0;
+      var PRINT_DURATION_SEC = 13.5;
+      var SPEED_PX_PER_SEC = cumDist / PRINT_DURATION_SEC;
       var rafId = null;
       var printing = true;
 
@@ -1094,7 +1123,6 @@ brew install --cask roamforge</pre>
         ctx.fillStyle = '#070b13';
         ctx.fillRect(0, 0, CW, CH);
 
-        // Subtle build plate perspective grid
         ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
         ctx.lineWidth = 1;
         for (var gx = 20; gx < CW; gx += 32) {
@@ -1110,22 +1138,42 @@ brew install --cask roamforge</pre>
           ctx.stroke();
         }
 
-        // Heated plate outline
         ctx.strokeStyle = 'rgba(59, 130, 246, 0.28)';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(20, 28, CW - 40, CH - 40);
       }
 
-      function drawBead(seg, yOffset, color, width, alpha) {
+      // Draw exact partial quadratic bead from u=0 to u=frac using De Casteljau subdivision
+      function evalQuadPoint(seg, yOff, u) {
+        var x0 = seg.x1, y0 = seg.y - yOff;
+        var x2 = seg.x2, y2 = seg.y - yOff;
+        var x1 = (x0 + x2) * 0.5, y1 = y0 + seg.bend;
+        var omt = 1 - u;
+        return {
+          x: omt * omt * x0 + 2 * omt * u * x1 + u * u * x2,
+          y: omt * omt * y0 + 2 * omt * u * y1 + u * u * y2,
+          cx: x0 + (x1 - x0) * u,
+          cy: y0 + (y1 - y0) * u
+        };
+      }
+
+      function drawBead(seg, yOff, color, width, alpha, frac) {
+        if (frac !== undefined && frac <= 0.001) return;
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = color;
         ctx.lineWidth = width;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        var midX = (seg.x1 + seg.x2) / 2;
-        ctx.moveTo(seg.x1, seg.y - yOffset);
-        ctx.quadraticCurveTo(midX, seg.y - yOffset + seg.bend, seg.x2, seg.y - yOffset);
+        var x0 = seg.x1, y0 = seg.y - yOff;
+        if (frac === undefined || frac >= 0.999) {
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo((x0 + seg.x2) * 0.5, y0 + seg.bend, seg.x2, y0);
+        } else {
+          var p = evalQuadPoint(seg, yOff, frac);
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo(p.cx, p.cy, p.x, p.y);
+        }
         ctx.stroke();
         ctx.restore();
       }
@@ -1339,55 +1387,63 @@ brew install --cask roamforge</pre>
         }
       }
 
-      function renderFrame() {
+      function renderFrame(ts) {
+        if (!ts) ts = performance.now();
+        var dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+        lastTs = ts;
+
         drawGridAndPlate();
 
-        var activeLayer = Math.min(LAYERS - 1, Math.floor(curStep / totalPerLayer));
-        var layerProgress = curStep - activeLayer * totalPerLayer;
+        var headX = CW - 68, headY = 70;
+        var isExtrudingNow = false;
 
-        // Draw completed lower layers with Z stack offset
-        for (var l = 0; l < activeLayer; l++) {
-          var yOff = l * LAYER_STEP;
-          var col = layerColor(l, false);
-          for (var i = 0; i < totalPerLayer; i++) {
-            drawBead(baseSegments[i], yOff, col, 4.4, 0.76);
+        for (var mi = 0; mi < moves.length; mi++) {
+          var mv = moves[mi];
+          if (curDist >= mv.d1) {
+            if (mv.kind === 'extrude') {
+              drawBead(mv.seg, mv.yOff, layerColor(mv.layer, false), 4.4, 0.85, 1);
+            }
+          } else if (curDist >= mv.d0) {
+            var u = (curDist - mv.d0) / Math.max(0.001, mv.d1 - mv.d0);
+            if (mv.kind === 'extrude') {
+              var pt = evalQuadPoint(mv.seg, mv.yOff, u);
+              drawBead(mv.seg, mv.yOff, layerColor(mv.layer, true), 4.9, 1, u);
+              headX = pt.x;
+              headY = pt.y;
+              isExtrudingNow = true;
+            } else {
+              // Smooth ease on travel move between beads
+              var eu = u * u * (3 - 2 * u);
+              headX = mv.x1 + (mv.x2 - mv.x1) * eu;
+              headY = mv.y1 + (mv.y2 - mv.y1) * eu;
+            }
+            break;
+          } else {
+            break;
           }
         }
 
-        // Draw active layer beads up to nozzle position
-        var curYOff = activeLayer * LAYER_STEP;
-        var headX = CW / 2, headY = 120;
-        var limit = printing ? layerProgress : totalPerLayer;
-        for (var j = 0; j < limit && j < totalPerLayer; j++) {
-          var s = baseSegments[j];
-          var isRecent = printing && (limit - j) < 12;
-          drawBead(s, curYOff, layerColor(activeLayer, isRecent), isRecent ? 4.8 : 4.4, isRecent ? 1 : 0.92);
-          headX = s.x2;
-          headY = s.y - curYOff;
-        }
-
         if (printing) {
-          drawPrinthead(headX, headY, true);
-          // Slower, smoother extrusion pacing (~13s for all layers)
-          curStep += Math.max(3, Math.round(totalPerLayer / 115));
-          if (curStep >= totalSteps) {
-            curStep = totalSteps;
+          drawPrinthead(headX, headY, isExtrudingNow);
+          curDist += SPEED_PX_PER_SEC * dt;
+          if (curDist >= cumDist) {
+            curDist = cumDist;
             printing = false;
-            renderFrame();
+            renderFrame(ts);
             return;
           }
           rafId = requestAnimationFrame(renderFrame);
         } else {
-          // Park printhead to the top-right corner
           drawPrinthead(CW - 68, 70, false);
         }
       }
 
       function startPrint() {
         if (rafId) cancelAnimationFrame(rafId);
-        curStep = 0;
+        curDist = 0;
+        lastTs = 0;
         printing = true;
-        renderFrame();
+        rafId = requestAnimationFrame(renderFrame);
       }
 
       reprintBtn.addEventListener('click', startPrint);
