@@ -418,10 +418,86 @@ jobs:
       - name: Package Linux release archive
         run: tar -czf roamforge-linux-x64.tar.gz -C build/linux/x64/release/bundle .
 
+      - name: Package Linux DEB
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "master" ]; then
+            VER="$(grep '^version:' pubspec.yaml | head -n1 | sed 's/version: *//' | cut -d+ -f1)"
+          fi
+          DEB_DIR="pkg-deb"
+          rm -rf "$DEB_DIR"
+          mkdir -p "$DEB_DIR/DEBIAN" \
+                   "$DEB_DIR/opt/roamforge" \
+                   "$DEB_DIR/usr/local/bin" \
+                   "$DEB_DIR/usr/share/applications" \
+                   "$DEB_DIR/usr/share/icons/hicolor/256x256/apps"
+          cp -r build/linux/x64/release/bundle/* "$DEB_DIR/opt/roamforge/"
+          chmod 755 "$DEB_DIR/opt/roamforge/roamforge"
+          ln -s /opt/roamforge/roamforge "$DEB_DIR/usr/local/bin/roamforge"
+          cp docs/roamforge_icon.png "$DEB_DIR/usr/share/icons/hicolor/256x256/apps/roamforge.png"
+          cat > "$DEB_DIR/usr/share/applications/roamforge.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=RoamForge
+          Comment=Controller and slicer for FlashForge 3D printers
+          Exec=/opt/roamforge/roamforge
+          Icon=roamforge
+          Terminal=false
+          Type=Application
+          Categories=Graphics;3DGraphics;Utility;
+          EOF
+          cat > "$DEB_DIR/DEBIAN/control" <<EOF
+          Package: roamforge
+          Version: ${VER}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Depends: libgtk-3-0, libgl1, liblzma5
+          Maintainer: grimmdev <https://github.com/grimmdev/RoamForge>
+          Description: Cross-platform controller and slicer for FlashForge 3D printers
+          EOF
+          dpkg-deb --build "$DEB_DIR" roamforge-linux-x64.deb
+          rm -rf "$DEB_DIR"
+
+      - name: Package Linux AppImage
+        run: |
+          APPDIR="RoamForge.AppDir"
+          rm -rf "$APPDIR"
+          mkdir -p "$APPDIR/usr/bin" \
+                   "$APPDIR/usr/share/applications" \
+                   "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+          cp -r build/linux/x64/release/bundle/* "$APPDIR/usr/bin/"
+          chmod 755 "$APPDIR/usr/bin/roamforge"
+          cp docs/roamforge_icon.png "$APPDIR/roamforge.png"
+          cp docs/roamforge_icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/roamforge.png"
+          cat > "$APPDIR/roamforge.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=RoamForge
+          Comment=Controller and slicer for FlashForge 3D printers
+          Exec=roamforge
+          Icon=roamforge
+          Terminal=false
+          Type=Application
+          Categories=Graphics;3DGraphics;Utility;
+          EOF
+          cp "$APPDIR/roamforge.desktop" "$APPDIR/usr/share/applications/roamforge.desktop"
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/roamforge" "$@"
+          EOF
+          chmod 755 "$APPDIR/AppRun"
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+          ARCH=x86_64 /tmp/appimagetool --appimage-extract-and-run "$APPDIR" roamforge-linux-x64.AppImage
+          rm -rf "$APPDIR" /tmp/appimagetool
+
       - uses: actions/upload-artifact@v7
         with:
           name: roamforge-linux-x64
-          path: roamforge-linux-x64.tar.gz
+          path: |
+            roamforge-linux-x64.tar.gz
+            roamforge-linux-x64.deb
+            roamforge-linux-x64.AppImage
 
   build-apple:
     name: Build Apple (macOS + iOS)
@@ -538,6 +614,8 @@ jobs:
             dist/roamforge-android-x86_64.apk
             dist/roamforge-windows-x64.zip
             dist/roamforge-linux-x64.tar.gz
+            dist/roamforge-linux-x64.deb
+            dist/roamforge-linux-x64.AppImage
           generate_release_notes: true
 
   update-manifests:
