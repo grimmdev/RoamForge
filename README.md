@@ -131,10 +131,3 @@ flutter run -d chrome
 VS Code tasks are included in `.vscode/tasks.json` for building and running Windows, building and installing Android APKs, and running checks and tests.
 
 Background firmware and API notes are in [RESEARCH.md](RESEARCH.md).
-
-## Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- **Authors & Approvers:** `@grimmdev` (project maintainer)
-- **Privacy Policy:** RoamForge does not transfer any personal or telemetry information to other networked systems unless specifically requested by the user (connecting to the user's own printer, self-hosted RoamForge Server, or public model catalog / GitHub release updates).
