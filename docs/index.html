@@ -883,9 +883,11 @@ brew install --cask roamforge</pre>
       }
 
       var fanAngle = 0;
+      var feedOffset = 0;
 
       function drawPrinthead(nx, ny, hot) {
         fanAngle += hot ? 0.34 : 0.04;
+        if (hot) feedOffset -= 2.2;
         var railY = Math.max(18, ny - 58);
 
         // Brushed aluminum X-axis gantry rail with linear rail groove & belt teeth
@@ -909,14 +911,55 @@ brew install --cask roamforge</pre>
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // PTFE filament guide tube arching into extruder top
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 3;
+        // Dynamic PTFE Bowden feeder tube anchored offscreen at the top-left spool side
+        var anchorX = -16;
+        var anchorY = -12;
+        var inletX = nx;
+        var inletY = railY - 12;
+        var span = Math.hypot(inletX - anchorX, inletY - anchorY);
+        var slack = Math.max(18, 92 - span * 0.06);
+        var cp1x = anchorX + (inletX - anchorX) * 0.35;
+        var cp1y = anchorY - slack * 0.45 + Math.sin(fanAngle * 0.12) * 3;
+        var cp2x = inletX - (inletX - anchorX) * 0.08;
+        var cp2y = Math.max(-8, inletY - slack * 0.95);
+
+        // Outer translucent PTFE tube sheath
+        ctx.save();
         ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+        ctx.lineWidth = 8.5;
         ctx.beginPath();
-        ctx.moveTo(nx - 34, Math.max(2, railY - 46));
-        ctx.quadraticCurveTo(nx - 8, railY - 34, nx, railY - 12);
+        ctx.moveTo(anchorX, anchorY);
+        ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, inletX, inletY);
         ctx.stroke();
+
+        // Inner dark bore
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+
+        // Animated filament strand physically pulling through the tube while extruding
+        ctx.strokeStyle = hot ? '#38bdf8' : '#2563eb';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([10, 6]);
+        ctx.lineDashOffset = feedOffset;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Specular highlight along top edge of PTFE sheath
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(anchorX, anchorY - 2);
+        ctx.bezierCurveTo(cp1x, cp1y - 2, cp2x, cp2y - 2, inletX, inletY - 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Brass push-fit collet at top of extruder inlet
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(inletX - 5, inletY - 4, 10, 5);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(inletX - 3.5, inletY - 1, 7, 3);
 
         // Linear carriage wheel clips on top of rail
         ctx.fillStyle = '#0f172a';
