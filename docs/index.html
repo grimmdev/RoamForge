@@ -124,26 +124,11 @@
 
     .printer-hud {
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
       align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      font-family: var(--mono);
-      font-size: 0.75rem;
-      color: var(--muted);
-      padding: 9px 16px;
+      padding: 8px 14px;
       background: rgba(6, 9, 15, 0.9);
       border-top: 1px solid rgba(148, 163, 184, 0.12);
-    }
-
-    .hud-left { display: inline-flex; align-items: center; gap: 8px; }
-    .hud-dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 8px var(--green);
     }
 
     .reprint-btn {
@@ -452,8 +437,6 @@
         <div class="printer-stage" aria-label="Animated 3D printer extruding RoamForge layer by layer with bendy filament">
           <canvas id="printerCanvas" width="860" height="230" title="Click to reprint"></canvas>
           <div class="printer-hud">
-            <span class="hud-left"><span class="hud-dot"></span><span id="hudStatus">Printing layer 1 / 5</span></span>
-            <span id="hudCoords">X 000.0  Z 0.20mm  NOZZLE 210C  BED 60C</span>
             <button type="button" class="reprint-btn" id="reprintBtn">Reprint</button>
           </div>
         </div>
@@ -741,8 +724,6 @@ brew install --cask roamforge</pre>
       // === Real layer-by-layer bendy filament 3D-printer canvas animation ===
       var canvas = document.getElementById('printerCanvas');
       var ctx = canvas.getContext('2d');
-      var hudStatus = document.getElementById('hudStatus');
-      var hudCoords = document.getElementById('hudCoords');
       var reprintBtn = document.getElementById('reprintBtn');
 
       var CW = 860, CH = 230;
@@ -922,16 +903,11 @@ brew install --cask roamforge</pre>
 
         if (printing) {
           drawPrinthead(headX, headY, true);
-          var zMm = ((activeLayer + 1) * 0.2).toFixed(2);
-          hudStatus.textContent = 'Printing layer ' + (activeLayer + 1) + ' / ' + LAYERS;
-          hudCoords.textContent = 'X ' + (headX * 0.25).toFixed(1) + '  Z ' + zMm + 'mm  NOZZLE 210C  BED 60C';
-          // Advance ~14 beads per animation frame so all 5 layers finish in ~4.5s
-          curStep += Math.max(8, Math.round(totalPerLayer / 40));
+          // Slower, smoother extrusion pacing (~13s for all layers)
+          curStep += Math.max(3, Math.round(totalPerLayer / 115));
           if (curStep >= totalSteps) {
             curStep = totalSteps;
             printing = false;
-            hudStatus.textContent = 'Print complete · 5 layers extruded';
-            hudCoords.textContent = 'X 215.0  Z 1.00mm  NOZZLE 210C  BED 60C';
             renderFrame();
             return;
           }
