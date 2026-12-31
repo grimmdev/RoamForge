@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/models/printer_models.dart';
@@ -118,13 +118,30 @@ class FlashforgeLanDriver implements PrinterDriver {
     String path, {
     Map<String, dynamic>? extra,
   }) async {
+    final body = {..._authBody, ...?extra};
+    final Uri targetUri;
+    final Map<String, dynamic> payload;
+    if (kIsWeb) {
+      // Use same-origin server proxy so both HTTP and HTTPS deployments avoid CORS / mixed-content blocks.
+      targetUri = Uri.base.resolve('/proxy/flashforge/http');
+      payload = {
+        'host': config.host,
+        'port': config.port,
+        'path': path,
+        'body': body,
+      };
+    } else {
+      targetUri = _httpBase.replace(path: path);
+      payload = body;
+    }
+
     final res = await http
         .post(
-          _httpBase.replace(path: path),
+          targetUri,
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({..._authBody, ...?extra}),
+          body: jsonEncode(payload),
         )
-        .timeout(const Duration(seconds: 5));
+        .timeout(const Duration(seconds: 7));
     if (res.statusCode != 200) return null;
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
@@ -214,8 +231,27 @@ class FlashforgeLanDriver implements PrinterDriver {
     ));
   }
 
-  Future<String> _sendTcp(String command) =>
-      sendTcpLine(config.host, 8899, command);
+  Future<String> _sendTcp(String command) async {
+    if (kIsWeb) {
+      final res = await http
+          .post(
+            Uri.base.resolve('/proxy/flashforge/tcp'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'host': config.host,
+              'port': 8899,
+              'command': command,
+            }),
+          )
+          .timeout(const Duration(seconds: 7));
+      if (res.statusCode != 200) {
+        throw Exception('TCP proxy failed: HTTP ${res.statusCode}');
+      }
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      return data['response'] as String? ?? '';
+    }
+    return sendTcpLine(config.host, 8899, command);
+  }
 
   @override
   Future<void> disconnect() async {
@@ -377,11 +413,25 @@ class FlashforgeLanDriver implements PrinterDriver {
     Uint8List bytes, {
     bool startAfterUpload = false,
   }) async {
-    final req = http.MultipartRequest('POST', _httpBase.replace(path: '/uploadGcode'));
-    req.headers['serialNumber'] = config.serialNumber;
-    req.headers['checkCode'] = config.checkCode;
-    req.headers['printNow'] = startAfterUpload ? 'true' : 'false';
-    req.files.add(http.MultipartFile.fromBytes('gcodeFile', bytes, filename: filename));
+    final http.MultipartRequest req;
+    if (kIsWeb) {
+      req = http.MultipartRequest(
+        'POST',
+        Uri.base.resolve('/proxy/flashforge/upload'),
+      );
+      req.fields['host'] = config.host;
+      req.fields['port'] = config.port.toString();
+      req.fields['serial_number'] = config.serialNumber;
+      req.fields['check_code'] = config.checkCode;
+      req.fields['print_now'] = startAfterUpload ? 'true' : 'false';
+      req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    } else {
+      req = http.MultipartRequest('POST', _httpBase.replace(path: '/uploadGcode'));
+      req.headers['serialNumber'] = config.serialNumber;
+      req.headers['checkCode'] = config.checkCode;
+      req.headers['printNow'] = startAfterUpload ? 'true' : 'false';
+      req.files.add(http.MultipartFile.fromBytes('gcodeFile', bytes, filename: filename));
+    }
     final streamed = await req.send().timeout(const Duration(seconds: 30));
     if (streamed.statusCode >= 300) {
       throw Exception('Upload failed: HTTP ${streamed.statusCode}');

@@ -7,9 +7,11 @@ import ctypes
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -785,6 +787,128 @@ async def mcp_endpoint(
             "error": {"code": -32601, "message": f"Unknown method: {method}"},
         }
     )
+
+
+def _validate_printer_host(host: str, port: int) -> tuple[str, int]:
+    clean_host = (host or "").strip()
+    if not clean_host or any(c in clean_host for c in " \t\r\n/@?\\"):
+        raise HTTPException(status_code=400, detail="Invalid printer host")
+    if port < 1 or port > 65535:
+        raise HTTPException(status_code=400, detail="Invalid printer port")
+    return clean_host, port
+
+
+@app.post("/proxy/flashforge/http")
+async def proxy_flashforge_http(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> Response:
+    _check_auth(x_api_key, authorization)
+    payload = await request.json()
+    host, port = _validate_printer_host(
+        str(payload.get("host", "")),
+        int(payload.get("port", 8898)),
+    )
+    path = str(payload.get("path", "/detail")).strip()
+    if not path.startswith("/") or "://" in path or ".." in path:
+        raise HTTPException(status_code=400, detail="Invalid printer API path")
+    body = payload.get("body") or {}
+    target_url = f"http://{host}:{port}{path}"
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(
+        target_url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            raw = resp.read()
+            media_type = resp.headers.get("Content-Type", "application/json")
+            return Response(content=raw, status_code=resp.status, media_type=media_type)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        return Response(content=raw, status_code=exc.code, media_type="application/json")
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+
+@app.post("/proxy/flashforge/tcp")
+async def proxy_flashforge_tcp(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> JSONResponse:
+    _check_auth(x_api_key, authorization)
+    payload = await request.json()
+    host, port = _validate_printer_host(
+        str(payload.get("host", "")),
+        int(payload.get("port", 8899)),
+    )
+    command = str(payload.get("command", "")).strip()
+    if not command:
+        raise HTTPException(status_code=400, detail="Command is required")
+    line = (command + "\r\n").encode("utf-8")
+    try:
+        with socket.create_connection((host, port), timeout=5) as sock:
+            sock.settimeout(5)
+            sock.sendall(line)
+            chunks: list[bytes] = []
+            while True:
+                try:
+                    data = sock.recv(4096)
+                except socket.timeout:
+                    break
+                if not data:
+                    break
+                chunks.append(data)
+                if b"ok" in data.lower():
+                    break
+            return JSONResponse({"response": b"".join(chunks).decode("utf-8", errors="replace").strip()})
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+
+@app.post("/proxy/flashforge/upload")
+async def proxy_flashforge_upload(
+    file: UploadFile = File(...),
+    host: str = Form(...),
+    port: int = Form(8898),
+    serial_number: str = Form(""),
+    check_code: str = Form(""),
+    print_now: str = Form("false"),
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> Response:
+    _check_auth(x_api_key, authorization)
+    clean_host, clean_port = _validate_printer_host(host, port)
+    file_bytes = await file.read()
+    filename = file.filename or "print.gcode"
+    boundary = f"----RoamForgeBoundary{os.urandom(8).hex()}"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="gcodeFile"; filename="{filename}"\r\n'
+        f"Content-Type: application/octet-stream\r\n\r\n"
+    ).encode("utf-8") + file_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    req = urllib.request.Request(
+        f"http://{clean_host}:{clean_port}/uploadGcode",
+        data=body,
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "serialNumber": serial_number,
+            "checkCode": check_code,
+            "printNow": print_now,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return Response(content=resp.read(), status_code=resp.status)
+    except urllib.error.HTTPError as exc:
+        return Response(content=exc.read(), status_code=exc.code)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
 
 
 _STATIC_DIR = Path(__file__).parent / "static"
