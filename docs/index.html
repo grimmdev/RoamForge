@@ -844,7 +844,7 @@
           </div>
           <div class="mcp-chat" id="mcpChat">
             <div class="chat-msg chat-user" data-step="0">
-              Check my Adventurer 5M status, preheat for PLA, and slice benchy.stl.
+              Check my Adventurer 5M status, preheat for PLA, slice benchy.stl, upload it, and start the print.
             </div>
             <div class="chat-msg chat-tool" data-step="1">
               call get_printer_status <span class="ok">200 OK</span>
@@ -855,12 +855,18 @@
             <div class="chat-msg chat-tool" data-step="3">
               call slice_stl file="benchy.stl" profile="0.20mm" <span class="ok">200 OK</span>
             </div>
-            <div class="chat-msg chat-ai" data-step="4">
-              Your Adventurer 5M is online and heating to PLA targets. <strong>benchy.stl</strong> is sliced and ready to upload.
+            <div class="chat-msg chat-tool" data-step="4">
+              call upload_gcode file="benchy.gcode" start_after_upload=true <span class="ok">200 OK</span>
+            </div>
+            <div class="chat-msg chat-tool" data-step="5">
+              call control_print_job action="start" <span class="ok">200 OK</span>
+            </div>
+            <div class="chat-msg chat-ai" data-step="6">
+              Your Adventurer 5M is preheated, <strong>benchy.gcode</strong> is uploaded, and the print has started.
               <div class="chat-summary">
                 <div><small>Nozzle / Bed</small>210C / 60C</div>
                 <div><small>Est. Print Time</small>41m 18s</div>
-                <div><small>Filament</small>12.4 g PLA</div>
+                <div><small>Status / Filament</small>Printing · 12.4 g</div>
               </div>
             </div>
           </div>
@@ -1471,7 +1477,7 @@ brew install --cask roamforge</pre>
         mcpTimers = [];
         var msgs = document.querySelectorAll('#mcpChat .chat-msg');
         msgs.forEach(function (m) { m.classList.remove('show'); });
-        var delays = [150, 850, 1550, 2250, 3000];
+        var delays = [150, 800, 1450, 2100, 2750, 3400, 4150];
         msgs.forEach(function (m, i) {
           mcpTimers.push(setTimeout(function () {
             m.classList.add('show');
