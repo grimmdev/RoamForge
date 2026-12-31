@@ -633,7 +633,7 @@
     <section class="hero" style="border-top: none;">
       <div class="container">
         <div class="printer-stage" aria-label="Animated 3D printer extruding RoamForge layer by layer with bendy filament">
-          <canvas id="printerCanvas" width="860" height="230" title="Click to reprint"></canvas>
+          <canvas id="printerCanvas" width="860" height="270" title="Click to reprint"></canvas>
           <div class="printer-hud">
             <span class="btn-bezel">
               <button type="button" class="reprint-btn" id="reprintBtn" aria-label="Start print animation">
@@ -1022,9 +1022,238 @@ brew install --cask roamforge</pre>
       var ctx = canvas.getContext('2d');
       var reprintBtn = document.getElementById('reprintBtn');
 
-      var CW = 860, CH = 230;
+      var CW = 860, CH = 270;
       var LAYERS = 5;
       var LAYER_STEP = 4.2;
+
+      // Print bed geometry (realistic PEI magnetic spring-steel build plate)
+      var BED = { x: 48, y: 42, w: 764, h: 186, r: 12 };
+
+      // Pre-render textured PEI magnetic spring-steel build plate onto an offscreen canvas
+      var bedCache = document.createElement('canvas');
+      bedCache.width = CW;
+      bedCache.height = CH;
+      (function buildBedTexture() {
+        var bctx = bedCache.getContext('2d');
+
+        // Dark printer chamber backdrop around the bed
+        var bgGrad = bctx.createRadialGradient(CW * 0.5, CH * 0.54, 60, CW * 0.5, CH * 0.54, CW * 0.58);
+        bgGrad.addColorStop(0, '#131d30');
+        bgGrad.addColorStop(0.65, '#0a0f1a');
+        bgGrad.addColorStop(1, '#05080f');
+        bctx.fillStyle = bgGrad;
+        bctx.fillRect(0, 0, CW, CH);
+
+        // Soft cast shadow beneath the raised heated bed platform
+        bctx.save();
+        bctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+        bctx.shadowBlur = 22;
+        bctx.shadowOffsetY = 10;
+        bctx.fillStyle = '#0f172a';
+        bctx.beginPath();
+        bctx.roundRect(BED.x - 4, BED.y + 4, BED.w + 8, BED.h + 10, BED.r + 2);
+        bctx.fill();
+        bctx.restore();
+
+        // Warm subtle heater glow peeking under the bed edges
+        bctx.save();
+        var heatGlow = bctx.createRadialGradient(CW * 0.5, BED.y + BED.h + 2, 20, CW * 0.5, BED.y + BED.h + 2, 340);
+        heatGlow.addColorStop(0, 'rgba(245, 158, 11, 0.16)');
+        heatGlow.addColorStop(0.55, 'rgba(59, 130, 246, 0.12)');
+        heatGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        bctx.fillStyle = heatGlow;
+        bctx.fillRect(0, BED.y + BED.h - 20, CW, 56);
+        bctx.restore();
+
+        // Front machined aluminum heated carriage lip (3D thickness)
+        var lipGrad = bctx.createLinearGradient(0, BED.y + BED.h - 2, 0, BED.y + BED.h + 14);
+        lipGrad.addColorStop(0, '#475569');
+        lipGrad.addColorStop(0.35, '#1e293b');
+        lipGrad.addColorStop(1, '#0b1120');
+        bctx.fillStyle = lipGrad;
+        bctx.beginPath();
+        bctx.roundRect(BED.x, BED.y + 6, BED.w, BED.h + 8, BED.r);
+        bctx.fill();
+        bctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        bctx.lineWidth = 1;
+        bctx.stroke();
+
+        // Rear magnetic sheet alignment stop tabs
+        bctx.fillStyle = '#334155';
+        bctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        [BED.x + 115, BED.x + BED.w - 145].forEach(function (tx) {
+          bctx.beginPath();
+          bctx.roundRect(tx, BED.y - 6, 30, 10, [4, 4, 0, 0]);
+          bctx.fill();
+          bctx.stroke();
+        });
+
+        // Front PEI sheet pull tab handle (classic spring-steel lip)
+        var tabW = 112, tabH = 16;
+        var tabX = CW * 0.5 - tabW * 0.5;
+        var tabY = BED.y + BED.h + 2;
+        var tabGrad = bctx.createLinearGradient(0, tabY, 0, tabY + tabH);
+        tabGrad.addColorStop(0, '#334155');
+        tabGrad.addColorStop(0.55, '#1e293b');
+        tabGrad.addColorStop(1, '#0f172a');
+        bctx.fillStyle = tabGrad;
+        bctx.beginPath();
+        bctx.roundRect(tabX, tabY, tabW, tabH, [0, 0, 7, 7]);
+        bctx.fill();
+        bctx.strokeStyle = 'rgba(148, 163, 184, 0.38)';
+        bctx.lineWidth = 1;
+        bctx.stroke();
+        // Tactile grip grooves on pull tab
+        bctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
+        bctx.lineWidth = 1;
+        for (var gi = -18; gi <= 18; gi += 9) {
+          bctx.beginPath();
+          bctx.moveTo(CW * 0.5 + gi, tabY + 7);
+          bctx.lineTo(CW * 0.5 + gi, tabY + 12);
+          bctx.stroke();
+        }
+
+        // Main PEI textured spring-steel build plate surface
+        bctx.save();
+        bctx.beginPath();
+        bctx.roundRect(BED.x, BED.y, BED.w, BED.h, BED.r);
+        bctx.clip();
+
+        var peiGrad = bctx.createLinearGradient(BED.x, BED.y, BED.x + BED.w, BED.y + BED.h);
+        peiGrad.addColorStop(0, '#1f2937');
+        peiGrad.addColorStop(0.45, '#17202e');
+        peiGrad.addColorStop(1, '#111827');
+        bctx.fillStyle = peiGrad;
+        bctx.fillRect(BED.x, BED.y, BED.w, BED.h);
+
+        // Subtle overhead metallic sheen across PEI sheet
+        var sheen = bctx.createLinearGradient(BED.x + 80, BED.y, BED.x + BED.w * 0.72, BED.y + BED.h);
+        sheen.addColorStop(0, 'rgba(255, 255, 255, 0.0)');
+        sheen.addColorStop(0.48, 'rgba(226, 232, 240, 0.055)');
+        sheen.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+        bctx.fillStyle = sheen;
+        bctx.fillRect(BED.x, BED.y, BED.w, BED.h);
+
+        // Deterministic fine PEI powder-coat speckle grain
+        var seed = 1337;
+        function rand() {
+          seed = (seed * 16807) % 2147483647;
+          return (seed - 1) / 2147483646;
+        }
+        for (var sp = 0; sp < 4200; sp++) {
+          var sx = BED.x + rand() * BED.w;
+          var sy = BED.y + rand() * BED.h;
+          var bright = rand() > 0.5 ? 255 : 0;
+          var op = 0.018 + rand() * 0.032;
+          bctx.fillStyle = 'rgba(' + bright + ',' + bright + ',' + bright + ',' + op.toFixed(3) + ')';
+          bctx.fillRect(sx, sy, 1.4, 1.4);
+        }
+
+        // Inner silkscreened printable area bounds
+        var gx0 = BED.x + 28, gy0 = BED.y + 18;
+        var gw = BED.w - 56, gh = BED.h - 38;
+        var minor = 18;
+        var major = minor * 4;
+
+        // Minor 10mm calibration grid
+        bctx.strokeStyle = 'rgba(203, 213, 225, 0.09)';
+        bctx.lineWidth = 0.8;
+        bctx.beginPath();
+        for (var gx = gx0; gx <= gx0 + gw; gx += minor) {
+          bctx.moveTo(gx, gy0);
+          bctx.lineTo(gx, gy0 + gh);
+        }
+        for (var gy = gy0; gy <= gy0 + gh; gy += minor) {
+          bctx.moveTo(gx0, gy);
+          bctx.lineTo(gx0 + gw, gy);
+        }
+        bctx.stroke();
+
+        // Major 50mm silkscreen grid
+        bctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+        bctx.lineWidth = 1.1;
+        bctx.beginPath();
+        for (var mx = gx0; mx <= gx0 + gw; mx += major) {
+          bctx.moveTo(mx, gy0);
+          bctx.lineTo(mx, gy0 + gh);
+        }
+        for (var my = gy0; my <= gy0 + gh; my += major) {
+          bctx.moveTo(gx0, my);
+          bctx.lineTo(gx0 + gw, my);
+        }
+        bctx.stroke();
+
+        // Safe print area border
+        bctx.strokeStyle = 'rgba(226, 232, 240, 0.32)';
+        bctx.lineWidth = 1.25;
+        bctx.strokeRect(gx0, gy0, gw, gh);
+
+        // Center build plate origin crosshair
+        var cx = BED.x + BED.w * 0.5;
+        var cy = BED.y + BED.h * 0.5;
+        bctx.strokeStyle = 'rgba(96, 165, 250, 0.28)';
+        bctx.lineWidth = 1.2;
+        bctx.beginPath();
+        bctx.moveTo(cx - 14, cy);
+        bctx.lineTo(cx + 14, cy);
+        bctx.moveTo(cx, cy - 14);
+        bctx.lineTo(cx, cy + 14);
+        bctx.stroke();
+
+        // Silkscreened millimeter ruler labels along bottom edge
+        bctx.fillStyle = 'rgba(203, 213, 225, 0.45)';
+        bctx.font = '600 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+        bctx.textAlign = 'center';
+        bctx.textBaseline = 'top';
+        var mm = 0;
+        for (var rx = gx0; rx <= gx0 + gw; rx += major) {
+          bctx.fillText(String(mm), rx, gy0 + gh + 4);
+          mm += 25;
+        }
+        bctx.textAlign = 'left';
+        bctx.textBaseline = 'bottom';
+        bctx.fillStyle = 'rgba(203, 213, 225, 0.34)';
+        bctx.font = '700 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        bctx.fillText('TEXTURED PEI  220x220', gx0 + 6, gy0 + gh - 5);
+
+        // Subtle left-side nozzle purge / prime line
+        bctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+        bctx.lineWidth = 2.4;
+        bctx.lineCap = 'round';
+        bctx.beginPath();
+        bctx.moveTo(gx0 + 10, gy0 + 26);
+        bctx.lineTo(gx0 + 10, gy0 + gh - 26);
+        bctx.stroke();
+
+        // Corner countersunk bed-leveling screws
+        [
+          [BED.x + 14, BED.y + 12],
+          [BED.x + BED.w - 14, BED.y + 12],
+          [BED.x + 14, BED.y + BED.h - 12],
+          [BED.x + BED.w - 14, BED.y + BED.h - 12]
+        ].forEach(function (pt) {
+          bctx.fillStyle = '#0f172a';
+          bctx.beginPath();
+          bctx.arc(pt[0], pt[1], 4.5, 0, Math.PI * 2);
+          bctx.fill();
+          bctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
+          bctx.lineWidth = 1;
+          bctx.stroke();
+          bctx.beginPath();
+          bctx.moveTo(pt[0] - 2.2, pt[1]);
+          bctx.lineTo(pt[0] + 2.2, pt[1]);
+          bctx.stroke();
+        });
+
+        bctx.restore();
+
+        // Crisp bevel highlight around the PEI steel sheet
+        bctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
+        bctx.lineWidth = 1.25;
+        bctx.beginPath();
+        bctx.roundRect(BED.x, BED.y, BED.w, BED.h, BED.r);
+        bctx.stroke();
+      })();
 
       // Sample glyph mask of "RoamForge" into horizontal extruded scanlines with gentle organic wave
       function buildToolpath() {
@@ -1033,17 +1262,17 @@ brew install --cask roamforge</pre>
         off.height = CH;
         var octx = off.getContext('2d');
         octx.fillStyle = '#fff';
-        octx.font = '900 124px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        octx.font = '900 116px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
         octx.textAlign = 'center';
         octx.textBaseline = 'middle';
-        octx.fillText('RoamForge', CW / 2, 132);
+        octx.fillText('RoamForge', CW / 2, 138);
 
         var img = octx.getImageData(0, 0, CW, CH).data;
         var segments = [];
         var stepY = 5;
         var rowIdx = 0;
 
-        for (var y = 66; y < 194; y += stepY) {
+        for (var y = 76; y < 200; y += stepY) {
           var rowSegs = [];
           var inRun = false;
           var startX = 0;
@@ -1120,27 +1349,7 @@ brew install --cask roamforge</pre>
       }
 
       function drawGridAndPlate() {
-        ctx.fillStyle = '#070b13';
-        ctx.fillRect(0, 0, CW, CH);
-
-        ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
-        ctx.lineWidth = 1;
-        for (var gx = 20; gx < CW; gx += 32) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 28);
-          ctx.lineTo(gx, CH - 12);
-          ctx.stroke();
-        }
-        for (var gy = 28; gy < CH - 12; gy += 28) {
-          ctx.beginPath();
-          ctx.moveTo(20, gy);
-          ctx.lineTo(CW - 20, gy);
-          ctx.stroke();
-        }
-
-        ctx.strokeStyle = 'rgba(59, 130, 246, 0.28)';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(20, 28, CW - 40, CH - 40);
+        ctx.drawImage(bedCache, 0, 0);
       }
 
       // Draw exact partial quadratic bead from u=0 to u=frac using De Casteljau subdivision
