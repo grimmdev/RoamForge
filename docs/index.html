@@ -192,12 +192,22 @@
       filter: brightness(1.08);
     }
 
-    .reprint-btn:active {
+    .reprint-btn:active:not(:disabled) {
       transform: translateY(4px);
       box-shadow:
         0 1px 0 #1e3a8a,
         0 3px 8px rgba(0, 0, 0, 0.5),
         inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+
+    .reprint-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      filter: grayscale(0.45);
+      box-shadow:
+        0 2px 0 #1e293b,
+        0 4px 10px rgba(0, 0, 0, 0.35),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
     }
 
     .btn-bezel {
@@ -1362,21 +1372,6 @@ brew install --cask roamforge</pre>
         return segments;
       }
 
-      // Project bed-plane coordinates onto the shallow perspective trapezoid of pei_bed_plate.png
-      function projectBed(x, y) {
-        var backY = 34, frontY = 232;
-        var backW = 814 - 46;  // 768
-        var frontW = 838 - 22; // 816
-        var v = Math.max(0, Math.min(1, (y - backY) / (frontY - backY)));
-        var scaleX = (backW + (frontW - backW) * v) / frontW;
-        // Subtle perspective foreshortening so text lies flat on the angled bed plane
-        var vPersp = 0.88 * v + 0.12 * v * v;
-        return {
-          x: CW / 2 + (x - CW / 2) * scaleX,
-          y: backY + 12 + (frontY - backY - 12) * vPersp
-        };
-      }
-
       var baseSegments = buildToolpath();
       var totalPerLayer = baseSegments.length;
 
@@ -1390,10 +1385,8 @@ brew install --cask roamforge</pre>
         var yOffL = li * LAYER_STEP;
         for (var si = 0; si < totalPerLayer; si++) {
           var seg = baseSegments[si];
-          var p1 = projectBed(seg.x1, seg.y);
-          var p2 = projectBed(seg.x2, seg.y);
-          var sx = p1.x, sy = p1.y - yOffL;
-          var ex = p2.x, ey = p2.y - yOffL;
+          var sx = seg.x1, sy = seg.y - yOffL;
+          var ex = seg.x2, ey = seg.y - yOffL;
           var tDist = Math.hypot(sx - prevX, sy - prevY);
           if (tDist > 1.5) {
             var tw = tDist * TRAVEL_WEIGHT;
@@ -1401,8 +1394,7 @@ brew install --cask roamforge</pre>
             cumDist += tw;
           }
           var eDist = Math.max(4, Math.hypot(ex - sx, ey - sy));
-          var pSeg = { x1: p1.x, x2: p2.x, y: p1.y, bend: seg.bend };
-          moves.push({ kind: 'extrude', layer: li, segIdx: si, seg: pSeg, yOff: yOffL, x1: sx, y1: sy, x2: ex, y2: ey, d0: cumDist, d1: cumDist + eDist });
+          moves.push({ kind: 'extrude', layer: li, segIdx: si, seg: seg, yOff: yOffL, x1: sx, y1: sy, x2: ex, y2: ey, d0: cumDist, d1: cumDist + eDist });
           cumDist += eDist;
           prevX = ex;
           prevY = ey;
@@ -1718,6 +1710,8 @@ brew install --cask roamforge</pre>
           if (curDist >= cumDist) {
             curDist = cumDist;
             printing = false;
+            reprintBtn.disabled = false;
+            canvas.style.cursor = 'pointer';
             renderFrame(ts);
             return;
           }
@@ -1728,15 +1722,22 @@ brew install --cask roamforge</pre>
       }
 
       function startPrint() {
+        if (rafId && printing) return;
         if (rafId) cancelAnimationFrame(rafId);
         curDist = 0;
         lastTs = 0;
         printing = true;
+        reprintBtn.disabled = true;
+        canvas.style.cursor = 'default';
         rafId = requestAnimationFrame(renderFrame);
       }
 
-      reprintBtn.addEventListener('click', startPrint);
-      canvas.addEventListener('click', startPrint);
+      reprintBtn.addEventListener('click', function () {
+        if (!printing) startPrint();
+      });
+      canvas.addEventListener('click', function () {
+        if (!printing) startPrint();
+      });
       startPrint();
 
       // Screenshot switcher
