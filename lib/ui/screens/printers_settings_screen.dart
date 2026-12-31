@@ -200,7 +200,32 @@ class PrintersSettingsScreen extends StatelessWidget {
                                           ),
                                           IconButton(
                                             tooltip: 'Delete printer',
-                                            onPressed: () => state.deletePrinter(p.id),
+                                            onPressed: () async {
+                                              final confirmed = await showDialog<bool>(
+                                                context: context,
+                                                builder: (ctx) => AlertDialog(
+                                                  title: const Text('Remove printer'),
+                                                  content: Text('Remove "${p.name}" from saved printers?'),
+                                                  actions: [
+                                                    TextButton(
+                                                      onPressed: () => Navigator.of(ctx).pop(false),
+                                                      child: const Text('Cancel'),
+                                                    ),
+                                                    FilledButton(
+                                                      style: FilledButton.styleFrom(
+                                                        backgroundColor: Theme.of(ctx).colorScheme.error,
+                                                        foregroundColor: Theme.of(ctx).colorScheme.onError,
+                                                      ),
+                                                      onPressed: () => Navigator.of(ctx).pop(true),
+                                                      child: const Text('Remove'),
+                                                    ),
+                                                  ],
+                                                ),
+                                              );
+                                              if (confirmed == true) {
+                                                state.deletePrinter(p.id);
+                                              }
+                                            },
                                             icon: const Icon(Icons.delete_outline_rounded),
                                           ),
                                         ],

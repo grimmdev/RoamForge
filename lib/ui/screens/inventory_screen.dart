@@ -248,8 +248,32 @@ class InventoryScreen extends StatelessWidget {
                                               visualDensity:
                                                   VisualDensity.compact,
                                               tooltip: 'Delete spool',
-                                              onPressed: () =>
-                                                  state.deleteSpool(spool.id),
+                                              onPressed: () async {
+                                                final confirmed = await showDialog<bool>(
+                                                  context: context,
+                                                  builder: (ctx) => AlertDialog(
+                                                    title: const Text('Remove spool'),
+                                                    content: Text('Remove "${spool.name}" from filament inventory?'),
+                                                    actions: [
+                                                      TextButton(
+                                                        onPressed: () => Navigator.of(ctx).pop(false),
+                                                        child: const Text('Cancel'),
+                                                      ),
+                                                      FilledButton(
+                                                        style: FilledButton.styleFrom(
+                                                          backgroundColor: Theme.of(ctx).colorScheme.error,
+                                                          foregroundColor: Theme.of(ctx).colorScheme.onError,
+                                                        ),
+                                                        onPressed: () => Navigator.of(ctx).pop(true),
+                                                        child: const Text('Remove'),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                                if (confirmed == true) {
+                                                  state.deleteSpool(spool.id);
+                                                }
+                                              },
                                               icon: const Icon(
                                                 Icons.delete_outline_rounded,
                                                 size: 19,
