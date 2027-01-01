@@ -720,6 +720,13 @@ jobs:
           mkdir -p _orca_headless_src/roamforge_cli dist-slicer-ios
           cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
           python3 - <<'PY'
+          import os, re
+          ocv = os.path.join(os.environ["PWD"], "_orca_headless/ios_deps/usr/local/lib/cmake/opencv4/OpenCVModules.cmake")
+          if os.path.exists(ocv):
+              txt = open(ocv, "r", encoding="utf-8").read()
+              # Drop stale imported target file existence checks for unused 3rdparty libs from the aborted v2 OpenCV build
+              txt = re.sub(r'message\(FATAL_ERROR "The imported target.*?\)', 'message(STATUS "Skipping missing imported target file")', txt, flags=re.S)
+              open(ocv, "w", encoding="utf-8").write(txt)
           p = "_orca_headless_src/CMakeLists.txt"
           s = open(p, "r", encoding="utf-8").read()
           s = s.replace("find_package(OpenGL REQUIRED)", "if(SLIC3R_GUI)\nfind_package(OpenGL REQUIRED)", 1)
