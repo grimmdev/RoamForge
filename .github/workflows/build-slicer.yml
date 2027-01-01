@@ -641,7 +641,26 @@ jobs:
             -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
             -DDESTDIR="$PWD/_orca_headless/ios_deps"
           cmake --build _orca_headless_src/build_deps_ios --target \
-            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
+            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
+          DEST="$PWD/_orca_headless/ios_deps/usr/local"
+          git clone --depth 1 --branch 4.10.0 https://github.com/opencv/opencv.git /tmp/opencv_ios_src
+          cmake -S /tmp/opencv_ios_src -B /tmp/opencv_ios_build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_INSTALL_PREFIX="$DEST" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_opencv_world=ON \
+            -DBUILD_LIST=core,imgproc,world \
+            -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_APPS=OFF \
+            -DBUILD_opencv_apps=OFF -DBUILD_opencv_java=OFF -DBUILD_opencv_python3=OFF \
+            -DBUILD_opencv_imgcodecs=OFF -DBUILD_opencv_videoio=OFF -DBUILD_opencv_highgui=OFF \
+            -DWITH_OPENCL=OFF -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_CAROTENE=OFF \
+            -DWITH_JPEG=OFF -DWITH_PNG=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF -DWITH_OPENEXR=OFF -DWITH_OPENJPEG=OFF -DWITH_QUIRC=OFF
+          cmake --build /tmp/opencv_ios_build --target install
 
       - name: Save iOS slicer deps cache
         if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
