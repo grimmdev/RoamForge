@@ -641,7 +641,7 @@ jobs:
             -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
             -DDESTDIR="$PWD/_orca_headless/ios_deps"
           cmake --build _orca_headless_src/build_deps_ios --target \
-            dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_JPEG
+            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_JPEG
 
       - name: Save iOS slicer deps cache
         if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
