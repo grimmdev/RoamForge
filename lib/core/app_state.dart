@@ -681,6 +681,15 @@ class AppState extends ChangeNotifier {
           if (cs['manyfold_url'] is String) _manyfoldUrl = cs['manyfold_url'] as String;
           if (cs['manyfold_token'] is String) _manyfoldToken = cs['manyfold_token'] as String;
         }
+        final ms = webState['mcp'];
+        if (ms is Map<String, dynamic>) {
+          if (ms['enabled'] is bool) _mcpEnabled = ms['enabled'] as bool;
+          if (ms['port'] is int) _mcpPort = (ms['port'] as int).clamp(1024, 65535);
+          if (ms['api_key'] is String) _mcpApiKey = ms['api_key'] as String;
+          if (ms['tools'] is List) {
+            _mcpEnabledTools = (ms['tools'] as List).map((e) => e.toString()).toSet();
+          }
+        }
       }
     } catch (_) {
       // Static web hosting (e.g. GitHub Pages) has no /state endpoint; keep browser storage.
@@ -754,6 +763,12 @@ class AppState extends ChangeNotifier {
             'cults_key': _cultsApiKey,
             'manyfold_url': _manyfoldUrl,
             'manyfold_token': _manyfoldToken,
+          },
+          'mcp': {
+            'enabled': _mcpEnabled,
+            'port': _mcpPort,
+            'api_key': _mcpApiKey,
+            'tools': _mcpEnabledTools.toList()..sort(),
           },
         },
       },
@@ -1188,6 +1203,7 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
     await _store.writeBool(_kMcpEnabledKey, _mcpEnabled);
+    _syncStateToServer();
   }
 
   Future<void> setMcpPort(int port) async {
@@ -1202,12 +1218,14 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
     await _store.writeInt(_kMcpPortKey, _mcpPort);
+    _syncStateToServer();
   }
 
   Future<void> setMcpApiKey(String key) async {
     _mcpApiKey = key.trim();
     notifyListeners();
     await _store.writeString(_kMcpApiKeyKey, _mcpApiKey);
+    _syncStateToServer();
   }
 
   Future<void> toggleMcpTool(String toolName, bool enabled) async {
