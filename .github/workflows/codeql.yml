@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ["python", "actions"]
+        language: ["rust", "actions"]
 
     steps:
       - name: Checkout repository

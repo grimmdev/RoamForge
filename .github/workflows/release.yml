@@ -29,6 +29,14 @@ jobs:
           key: pub-linux-${{ hashFiles('pubspec.lock') }}
           restore-keys: pub-linux-
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test and build Rust core and server
+        run: |
+          cargo test --manifest-path native/roamforge_core/Cargo.toml
+          cargo build --release --manifest-path native/roamforge_core/Cargo.toml
+          cargo test --manifest-path native/roamforge_server/Cargo.toml
+
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
