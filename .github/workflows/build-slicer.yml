@@ -772,7 +772,11 @@ jobs:
           """
           open(p, "w", encoding="utf-8").write(s)
           PY
+          if [ -f _orca_build_ios/libroamforge_slicer_ios.a ] && [ -f _orca_build_ios/src/libslic3r/libslic3r.a ]; then
+            echo "Reusing cached _orca_build_ios static archives (skipping rebuild)."
+          else
           cmake -S _orca_headless_src -B _orca_build_ios -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_SYSTEM_PROCESSOR=arm64 \
@@ -789,6 +793,7 @@ jobs:
             -DOPENSSL_CRYPTO_LIBRARY="$DEST/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$DEST/lib/libssl.a" \
             -DCURL_LIBRARY="$DEST/lib/libcurl.a" -DCURL_INCLUDE_DIR="$DEST/include"
           cmake --build _orca_build_ios --target roamforge_slicer_ios
+          fi
           echo "Collecting static archives for self-contained libroamforge_slicer_ios.a..."
           python3 - <<'PY'
           import os, subprocess
