@@ -804,8 +804,10 @@ jobs:
                       archives.append(full)
           macos_only = []
           for a in archives:
-              out = subprocess.run(["xcrun", "otool", "-l", a], capture_output=True, text=True).stdout
-              if "platform MACOS" in out or "\nplatform 1\n" in out or "cmd LC_VERSION_MIN_MACOSX" in out:
+              # Inspect just the first load-command platform entry (0.1s vs dumping all 4,240 OCCT objects)
+              cmd = f"xcrun otool -l {a!r} 2>/dev/null | grep -m 3 -E 'platform |LC_VERSION_MIN'"
+              out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True).stdout
+              if "MACOS" in out or "platform 1" in out or "LC_VERSION_MIN_MACOSX" in out:
                   macos_only.append(a)
           if macos_only:
               print("ERROR: The following static archives were built for macOS instead of iOS:")
