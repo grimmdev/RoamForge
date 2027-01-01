@@ -717,7 +717,19 @@ jobs:
           set -euo pipefail
           IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
           DEST="$PWD/_orca_headless/ios_deps/usr/local"
-          mkdir -p _orca_headless_src/roamforge_cli dist-slicer-ios
+          mkdir -p _orca_headless_src/roamforge_cli dist-slicer-ios "$DEST/include/opencv2"
+          if [ ! -f "$DEST/include/opencv2/imgcodecs.hpp" ]; then
+            cat > "$DEST/include/opencv2/imgcodecs.hpp" <<'EOF'
+          #pragma once
+          #include <opencv2/core.hpp>
+          #include <vector>
+          namespace cv {
+            enum ImreadModes { IMREAD_UNCHANGED = -1, IMREAD_GRAYSCALE = 0, IMREAD_COLOR = 1 };
+            inline Mat imdecode(InputArray, int) { return Mat(); }
+            inline bool imencode(const String&, InputArray, std::vector<uchar>&, const std::vector<int>& = std::vector<int>()) { return false; }
+          }
+          EOF
+          fi
           cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
           python3 - <<'PY'
           import os, re
