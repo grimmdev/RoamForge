@@ -122,9 +122,11 @@ class HybridEncryptedStore {
     // Prefer constant-time RustCrypto hybrid PQ encryption when roamforge_core is available.
     final rustPk = _rustPublicKey;
     if (rustPk != null) {
+      // Bind logical key inside authenticated ciphertext to prevent cross-key swap attacks.
+      final boundPayload = jsonEncode({'k': key, 'v': value});
       final env = RoamForgeCoreBridge.pqEncrypt(
         rustPk,
-        Uint8List.fromList(utf8.encode(value)),
+        Uint8List.fromList(utf8.encode(boundPayload)),
       );
       if (env != null && !env.containsKey('error')) {
         final wrapped = jsonEncode({
@@ -203,7 +205,24 @@ class HybridEncryptedStore {
         rustKp,
         map['env'] as Map<String, dynamic>,
       );
-      return clear == null ? null : utf8.decode(clear);
+      if (clear == null) {
+        throw StateError('Hybrid PQ decryption failed for key "$key".');
+      }
+      final decoded = utf8.decode(clear);
+      try {
+        final payload = jsonDecode(decoded);
+        if (payload is Map<String, dynamic> &&
+            payload.containsKey('k') &&
+            payload.containsKey('v')) {
+          if (payload['k'] != key) {
+            throw StateError('Ciphertext key mismatch: expected "$key".');
+          }
+          return payload['v'] as String;
+        }
+      } catch (e) {
+        if (e is StateError) rethrow;
+      }
+      return decoded;
     }
 
     final kemCt = Uint8List.fromList(base64Decode(map['ct'] as String));

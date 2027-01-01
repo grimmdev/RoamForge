@@ -50,12 +50,14 @@ pub fn parse_gcode_full(text: &str) -> GcodeToolpathData {
         }
         if line.starts_with(';') {
             if line.contains("LAYER_CHANGE") || line.starts_with(";LAYER:") {
-                if !current_moves.is_empty() {
+                if current_moves.iter().any(|m| m.extruding) {
                     layers.push(GcodeLayerData {
                         index: layers.len() as u32,
                         z: current_z,
                         moves: std::mem::take(&mut current_moves),
                     });
+                } else {
+                    current_moves.clear();
                 }
             }
             continue;
@@ -99,7 +101,7 @@ pub fn parse_gcode_full(text: &str) -> GcodeToolpathData {
             pos = [nx, ny, nz];
         }
     }
-    if !current_moves.is_empty() {
+    if current_moves.iter().any(|m| m.extruding) {
         layers.push(GcodeLayerData {
             index: layers.len() as u32,
             z: current_z,
