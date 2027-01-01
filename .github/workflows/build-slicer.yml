@@ -620,7 +620,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: _orca_headless/ios_deps
-          key: slicer-ios-deps-${{ env.ORCA_REF }}-v2
+          key: slicer-ios-deps-${{ env.ORCA_REF }}-v3
+          restore-keys: |
+            slicer-ios-deps-${{ env.ORCA_REF }}-v2
 
       - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
         run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
@@ -641,7 +643,7 @@ jobs:
             -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
             -DDESTDIR="$PWD/_orca_headless/ios_deps"
           cmake --build _orca_headless_src/build_deps_ios --target \
-            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
+            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenSSL dep_CURL
           DEST="$PWD/_orca_headless/ios_deps/usr/local"
           git clone --depth 1 --branch 4.10.0 https://github.com/opencv/opencv.git /tmp/opencv_ios_src
           cmake -S /tmp/opencv_ios_src -B /tmp/opencv_ios_build -G Ninja \
@@ -667,17 +669,22 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: _orca_headless/ios_deps
-          key: slicer-ios-deps-${{ env.ORCA_REF }}-v2
+          key: slicer-ios-deps-${{ env.ORCA_REF }}-v3
 
       - name: Build static libroamforge_slicer_ios.a
         run: |
           set -euo pipefail
           IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          DEST="$PWD/_orca_headless/ios_deps/usr/local"
           mkdir -p _orca_headless_src/roamforge_cli dist-slicer-ios
           cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
           python3 - <<'PY'
           p = "_orca_headless_src/CMakeLists.txt"
           s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("find_package(OpenGL REQUIRED)", "if(SLIC3R_GUI)\nfind_package(OpenGL REQUIRED)", 1)
+          s = s.replace("find_package(glfw3 REQUIRED)", "find_package(glfw3 REQUIRED)\nendif()", 1)
+          s = s.replace("add_library(pybind11::embed ALIAS pybind11_embed)", "add_library(pybind11::embed ALIAS pybind11_embed)\nendif()", 1)
+          s = s.replace('string(REGEX REPLACE "^([0-9]+\\\\.[0-9]+)\\\\..*$"', 'if(SLIC3R_GUI)\nstring(REGEX REPLACE "^([0-9]+\\\\.[0-9]+)\\\\..*$"', 1)
           s += """
           add_library(roamforge_slicer_ios STATIC roamforge_cli/roamforge_slicer_ffi.cpp)
           target_link_libraries(roamforge_slicer_ios PRIVATE libslic3r)
@@ -693,11 +700,14 @@ jobs:
             -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF \
-            -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/ios_deps/usr/local" \
-            -DCMAKE_FIND_ROOT_PATH="$PWD/_orca_headless/ios_deps/usr/local" \
+            -DCMAKE_PREFIX_PATH="$DEST" \
+            -DCMAKE_FIND_ROOT_PATH="$DEST" \
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
-            -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH
+            -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+            -DOPENSSL_ROOT_DIR="$DEST" -DOPENSSL_INCLUDE_DIR="$DEST/include" \
+            -DOPENSSL_CRYPTO_LIBRARY="$DEST/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$DEST/lib/libssl.a" \
+            -DCURL_LIBRARY="$DEST/lib/libcurl.a" -DCURL_INCLUDE_DIR="$DEST/include"
           cmake --build _orca_build_ios --target roamforge_slicer_ios
           cp _orca_build_ios/libroamforge_slicer_ios.a dist-slicer-ios/libroamforge_slicer_ios.a
           tar -czf roamforge-slicer-ios-arm64.tar.gz -C dist-slicer-ios .
