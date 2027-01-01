@@ -566,6 +566,7 @@ class AppState extends ChangeNotifier {
   }
 
   bool _serverStateAvailable = false;
+  Timer? _serverSyncTimer;
 
   Map<String, String> _serverStateHeaders() {
     final headers = <String, String>{'Content-Type': 'application/json'};
@@ -630,6 +631,56 @@ class AppState extends ChangeNotifier {
               .map(PrintHistoryEntry.fromJson)
               .toList();
         }
+        final autoDeduct = webState['auto_deduct_filament'];
+        if (autoDeduct is bool) _autoDeductFilament = autoDeduct;
+        final ss = webState['slice_settings'];
+        if (ss is Map<String, dynamic>) {
+          if (ss['machine_idx'] is int) _sliceMachineIndex = ss['machine_idx'] as int;
+          if (ss['filament_idx'] is int) _sliceFilamentIndex = ss['filament_idx'] as int;
+          if (ss['process'] is String || ss['process'] == null) _sliceProcess = ss['process'] as String?;
+          if (ss['layer_height'] is num) _sliceLayerHeight = (ss['layer_height'] as num).toDouble();
+          if (ss['initial_layer_height'] is num) _sliceInitialLayerHeight = (ss['initial_layer_height'] as num).toDouble();
+          if (ss['seam_position'] is String) _sliceSeamPosition = ss['seam_position'] as String;
+          if (ss['infill_percent'] is int) _sliceInfillPercent = ss['infill_percent'] as int;
+          if (ss['infill_pattern'] is String) _sliceInfillPattern = ss['infill_pattern'] as String;
+          if (ss['wall_loops'] is int) _sliceWallLoops = ss['wall_loops'] as int;
+          if (ss['top_layers'] is int) _sliceTopLayers = ss['top_layers'] as int;
+          if (ss['bottom_layers'] is int) _sliceBottomLayers = ss['bottom_layers'] as int;
+          if (ss['outer_wall_speed'] is int) _sliceOuterWallSpeed = ss['outer_wall_speed'] as int;
+          if (ss['inner_wall_speed'] is int) _sliceInnerWallSpeed = ss['inner_wall_speed'] as int;
+          if (ss['infill_speed'] is int) _sliceInfillSpeed = ss['infill_speed'] as int;
+          if (ss['travel_speed'] is int) _sliceTravelSpeed = ss['travel_speed'] as int;
+          if (ss['supports'] is bool) _sliceSupports = ss['supports'] as bool;
+          if (ss['support_type'] is String) _sliceSupportType = ss['support_type'] as String;
+          if (ss['support_angle'] is int) _sliceSupportAngle = ss['support_angle'] as int;
+          if (ss['support_plate_only'] is bool) _sliceSupportPlateOnly = ss['support_plate_only'] as bool;
+          if (ss['brim_type'] is String) _sliceBrimType = ss['brim_type'] as String;
+          if (ss['brim_width'] is num) _sliceBrimWidth = (ss['brim_width'] as num).toDouble();
+          if (ss['skirt_loops'] is int) _sliceSkirtLoops = ss['skirt_loops'] as int;
+          if (ss['nozzle_temp'] is int) _sliceNozzleTemp = ss['nozzle_temp'] as int;
+          if (ss['bed_temp'] is int) _sliceBedTemp = ss['bed_temp'] as int;
+          if (ss['fan_max_speed'] is int) _sliceFanMaxSpeed = ss['fan_max_speed'] as int;
+        }
+        final ns = webState['notifications'];
+        if (ns is Map<String, dynamic>) {
+          if (ns['enabled'] is bool) _notificationsEnabled = ns['enabled'] as bool;
+          if (ns['webhook_url'] is String) _webhookUrl = ns['webhook_url'] as String;
+          if (ns['email_enabled'] is bool) _emailEnabled = ns['email_enabled'] as bool;
+          if (ns['smtp_host'] is String) _smtpHost = ns['smtp_host'] as String;
+          if (ns['smtp_port'] is int) _smtpPort = ns['smtp_port'] as int;
+          if (ns['smtp_user'] is String) _smtpUser = ns['smtp_user'] as String;
+          if (ns['smtp_pass'] is String) _smtpPass = ns['smtp_pass'] as String;
+          if (ns['email_to'] is String) _emailTo = ns['email_to'] as String;
+        }
+        final cs = webState['catalog'];
+        if (cs is Map<String, dynamic>) {
+          if (cs['thingiverse_token'] is String) _thingiverseToken = cs['thingiverse_token'] as String;
+          if (cs['mmf_key'] is String) _myMiniFactoryKey = cs['mmf_key'] as String;
+          if (cs['cults_user'] is String) _cultsUsername = cs['cults_user'] as String;
+          if (cs['cults_key'] is String) _cultsApiKey = cs['cults_key'] as String;
+          if (cs['manyfold_url'] is String) _manyfoldUrl = cs['manyfold_url'] as String;
+          if (cs['manyfold_token'] is String) _manyfoldToken = cs['manyfold_token'] as String;
+        }
       }
     } catch (_) {
       // Static web hosting (e.g. GitHub Pages) has no /state endpoint; keep browser storage.
@@ -637,6 +688,14 @@ class AppState extends ChangeNotifier {
   }
 
   void _syncStateToServer() {
+    if (!kIsWeb || !_serverStateAvailable) return;
+    _serverSyncTimer?.cancel();
+    _serverSyncTimer = Timer(const Duration(milliseconds: 250), () {
+      _pushStateToServer();
+    });
+  }
+
+  void _pushStateToServer() {
     if (!kIsWeb || !_serverStateAvailable) return;
     final base = _remoteSlicerUrl.isNotEmpty ? _remoteSlicerUrl : Uri.base.origin;
     final body = jsonEncode({
@@ -650,6 +709,52 @@ class AppState extends ChangeNotifier {
           'temp_presets': _tempPresets.map((p) => p.toJson()).toList(),
           'scripts': _scripts.map((s) => s.toJson()).toList(),
           'print_history': _printHistory.map((h) => h.toJson()).toList(),
+          'auto_deduct_filament': _autoDeductFilament,
+          'slice_settings': {
+            'machine_idx': _sliceMachineIndex,
+            'filament_idx': _sliceFilamentIndex,
+            'process': _sliceProcess,
+            'layer_height': _sliceLayerHeight,
+            'initial_layer_height': _sliceInitialLayerHeight,
+            'seam_position': _sliceSeamPosition,
+            'infill_percent': _sliceInfillPercent,
+            'infill_pattern': _sliceInfillPattern,
+            'wall_loops': _sliceWallLoops,
+            'top_layers': _sliceTopLayers,
+            'bottom_layers': _sliceBottomLayers,
+            'outer_wall_speed': _sliceOuterWallSpeed,
+            'inner_wall_speed': _sliceInnerWallSpeed,
+            'infill_speed': _sliceInfillSpeed,
+            'travel_speed': _sliceTravelSpeed,
+            'supports': _sliceSupports,
+            'support_type': _sliceSupportType,
+            'support_angle': _sliceSupportAngle,
+            'support_plate_only': _sliceSupportPlateOnly,
+            'brim_type': _sliceBrimType,
+            'brim_width': _sliceBrimWidth,
+            'skirt_loops': _sliceSkirtLoops,
+            'nozzle_temp': _sliceNozzleTemp,
+            'bed_temp': _sliceBedTemp,
+            'fan_max_speed': _sliceFanMaxSpeed,
+          },
+          'notifications': {
+            'enabled': _notificationsEnabled,
+            'webhook_url': _webhookUrl,
+            'email_enabled': _emailEnabled,
+            'smtp_host': _smtpHost,
+            'smtp_port': _smtpPort,
+            'smtp_user': _smtpUser,
+            'smtp_pass': _smtpPass,
+            'email_to': _emailTo,
+          },
+          'catalog': {
+            'thingiverse_token': _thingiverseToken,
+            'mmf_key': _myMiniFactoryKey,
+            'cults_user': _cultsUsername,
+            'cults_key': _cultsApiKey,
+            'manyfold_url': _manyfoldUrl,
+            'manyfold_token': _manyfoldToken,
+          },
         },
       },
     });
@@ -799,18 +904,21 @@ class AppState extends ChangeNotifier {
     _sliceMachineIndex = index;
     notifyListeners();
     await _store.writeInt(_kSliceMachineIdxKey, index);
+    _syncStateToServer();
   }
 
   Future<void> setSliceFilamentIndex(int index) async {
     _sliceFilamentIndex = index;
     notifyListeners();
     await _store.writeInt(_kSliceFilamentIdxKey, index);
+    _syncStateToServer();
   }
 
   Future<void> setSliceProcess(String process) async {
     _sliceProcess = process;
     notifyListeners();
     await _store.writeString(_kSliceProcessKey, process);
+    _syncStateToServer();
   }
 
   Future<void> setRemoteSlicerUrl(String url) async {
@@ -849,90 +957,105 @@ class AppState extends ChangeNotifier {
     _sliceSeamPosition = value;
     notifyListeners();
     await _store.writeString(_kSliceSeamKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceInfillPercent(int value) async {
     _sliceInfillPercent = value;
     notifyListeners();
     _scheduleWrite(_kSliceInfillKey, () => _store.writeInt(_kSliceInfillKey, value));
+    _syncStateToServer();
   }
 
   Future<void> setSliceInfillPattern(String value) async {
     _sliceInfillPattern = value;
     notifyListeners();
     await _store.writeString(_kSliceInfillPatternKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceWallLoops(int value) async {
     _sliceWallLoops = value;
     notifyListeners();
     await _store.writeInt(_kSliceWallLoopsKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceTopLayers(int value) async {
     _sliceTopLayers = value;
     notifyListeners();
     await _store.writeInt(_kSliceTopLayersKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceBottomLayers(int value) async {
     _sliceBottomLayers = value;
     notifyListeners();
     await _store.writeInt(_kSliceBottomLayersKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceOuterWallSpeed(int value) async {
     _sliceOuterWallSpeed = value;
     notifyListeners();
     _scheduleWrite(_kSliceOuterSpeedKey, () => _store.writeInt(_kSliceOuterSpeedKey, value));
+    _syncStateToServer();
   }
 
   Future<void> setSliceInnerWallSpeed(int value) async {
     _sliceInnerWallSpeed = value;
     notifyListeners();
     _scheduleWrite(_kSliceInnerSpeedKey, () => _store.writeInt(_kSliceInnerSpeedKey, value));
+    _syncStateToServer();
   }
 
   Future<void> setSliceInfillSpeed(int value) async {
     _sliceInfillSpeed = value;
     notifyListeners();
     _scheduleWrite(_kSliceInfillSpeedKey, () => _store.writeInt(_kSliceInfillSpeedKey, value));
+    _syncStateToServer();
   }
 
   Future<void> setSliceTravelSpeed(int value) async {
     _sliceTravelSpeed = value;
     notifyListeners();
     _scheduleWrite(_kSliceTravelSpeedKey, () => _store.writeInt(_kSliceTravelSpeedKey, value));
+    _syncStateToServer();
   }
 
   Future<void> setSliceSupports(bool value) async {
     _sliceSupports = value;
     notifyListeners();
     await _store.writeBool(_kSliceSupportsKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceSupportType(String value) async {
     _sliceSupportType = value;
     notifyListeners();
     await _store.writeString(_kSliceSupportTypeKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceSupportAngle(int value) async {
     _sliceSupportAngle = value;
     notifyListeners();
     await _store.writeInt(_kSliceSupportAngleKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceSupportPlateOnly(bool value) async {
     _sliceSupportPlateOnly = value;
     notifyListeners();
     await _store.writeBool(_kSliceSupportPlateOnlyKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceBrimType(String value) async {
     _sliceBrimType = value;
     notifyListeners();
     await _store.writeString(_kSliceBrimTypeKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceBrimWidth(double value) async {
@@ -948,24 +1071,28 @@ class AppState extends ChangeNotifier {
     _sliceSkirtLoops = value;
     notifyListeners();
     _scheduleWrite(_kSliceSkirtLoopsKey, () => _store.writeInt(_kSliceSkirtLoopsKey, value));
+    _syncStateToServer();
   }
 
   Future<void> setSliceNozzleTemp(int value) async {
     _sliceNozzleTemp = value;
     notifyListeners();
     _scheduleWrite(_kSliceNozzleTempKey, () => _store.writeInt(_kSliceNozzleTempKey, value));
+    _syncStateToServer();
   }
 
   Future<void> setSliceBedTemp(int value) async {
     _sliceBedTemp = value;
     notifyListeners();
     await _store.writeInt(_kSliceBedTempKey, value);
+    _syncStateToServer();
   }
 
   Future<void> setSliceFanMaxSpeed(int value) async {
     _sliceFanMaxSpeed = value;
     notifyListeners();
     await _store.writeInt(_kSliceFanMaxKey, value);
+    _syncStateToServer();
   }
 
   Future<void> _saveTempPresets() async {
@@ -1166,6 +1293,7 @@ class AppState extends ChangeNotifier {
     _notificationsEnabled = enabled;
     notifyListeners();
     await _store.writeBool(_kNotificationsEnabledKey, enabled);
+    _syncStateToServer();
     if (enabled) {
       await NotificationService.instance.requestPermission();
     }
@@ -1224,6 +1352,7 @@ class AppState extends ChangeNotifier {
     _autoDeductFilament = enabled;
     notifyListeners();
     await _store.writeBool(_kAutoDeductFilamentKey, enabled);
+    _syncStateToServer();
   }
 
   Future<void> saveAlertSettings({
@@ -1244,12 +1373,19 @@ class AppState extends ChangeNotifier {
     _emailTo = emailTo.trim();
     notifyListeners();
     await _store.writeString(_kWebhookUrlKey, _webhookUrl);
+    _syncStateToServer();
     await _store.writeBool(_kEmailEnabledKey, _emailEnabled);
+    _syncStateToServer();
     await _store.writeString(_kSmtpHostKey, _smtpHost);
+    _syncStateToServer();
     await _store.writeInt(_kSmtpPortKey, _smtpPort);
+    _syncStateToServer();
     await _store.writeString(_kSmtpUserKey, _smtpUser);
+    _syncStateToServer();
     await _store.writeString(_kSmtpPassKey, _smtpPass);
+    _syncStateToServer();
     await _store.writeString(_kEmailToKey, _emailTo);
+    _syncStateToServer();
   }
 
   Future<void> updateCatalogConfig({
@@ -1268,11 +1404,17 @@ class AppState extends ChangeNotifier {
     _manyfoldToken = manyfoldToken.trim();
     notifyListeners();
     await _store.writeString(_kCatalogThingiverseKey, _thingiverseToken);
+    _syncStateToServer();
     await _store.writeString(_kCatalogMmfKey, _myMiniFactoryKey);
+    _syncStateToServer();
     await _store.writeString(_kCatalogCultsUserKey, _cultsUsername);
+    _syncStateToServer();
     await _store.writeString(_kCatalogCultsKey, _cultsApiKey);
+    _syncStateToServer();
     await _store.writeString(_kCatalogManyfoldUrlKey, _manyfoldUrl);
+    _syncStateToServer();
     await _store.writeString(_kCatalogManyfoldTokenKey, _manyfoldToken);
+    _syncStateToServer();
   }
 
   void saveCatalogModel(CatalogModelItem item, Uint8List bytes) {
