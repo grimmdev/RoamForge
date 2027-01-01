@@ -108,19 +108,28 @@ jobs:
           Copy-Item _orca_headless/win_deps/usr/local/bin/libgmp-10.dll dist-slicer-win/
           Copy-Item _orca_headless/win_deps/usr/local/bin/libmpfr-4.dll dist-slicer-win/
           # Bundle required OpenCASCADE and oneTBB runtime DLLs alongside roamforge_slicer.dll
-          $depDllDirs = @(
-            "_orca_headless/win_deps/usr/local/bin",
-            "_orca_headless/win_deps/usr/local/win64/vc14/bin",
-            "_orca_headless/win_deps/usr/local/win64/vc14/bind"
+          $searchRoots = @(
+            "_orca_headless/win_deps",
+            "${{ runner.temp }}/_orca_headless_src/build_deps",
+            "${{ runner.temp }}/_orca_build_win"
           )
-          $runtimePatterns = @("TK*.dll", "tbb*.dll", "irml.dll", "libittnotify.dll")
-          foreach ($dir in $depDllDirs) {
-            if (Test-Path $dir) {
+          $runtimePatterns = @("TK*.dll", "tbb*.dll", "irml.dll", "libittnotify.dll", "libgmp-10.dll", "libmpfr-4.dll")
+          foreach ($root in $searchRoots) {
+            if (Test-Path $root) {
               foreach ($pat in $runtimePatterns) {
-                Get-ChildItem -Path $dir -Filter $pat -File -ErrorAction SilentlyContinue | ForEach-Object {
+                Get-ChildItem -Path $root -Filter $pat -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
                   Copy-Item $_.FullName dist-slicer-win/ -Force
                 }
               }
+            }
+          }
+          Write-Host "Bundled Windows slicer DLLs:"
+          Get-ChildItem dist-slicer-win | Sort-Object Name | Format-Table Name, Length
+          $requiredDlls = @("roamforge_slicer.dll", "libgmp-10.dll", "TKXSBase.dll", "TKLCAF.dll", "TKTopAlgo.dll", "TKBRep.dll", "TKernel.dll")
+          foreach ($req in $requiredDlls) {
+            if (-not (Test-Path (Join-Path "dist-slicer-win" $req))) {
+              Write-Error "Missing required runtime DLL: $req"
+              exit 1
             }
           }
           Compress-Archive -Path dist-slicer-win/* -DestinationPath roamforge-slicer-windows-x64.zip -Force
