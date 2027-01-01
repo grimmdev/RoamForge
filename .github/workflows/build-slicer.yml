@@ -712,12 +712,28 @@ jobs:
           path: _orca_headless/ios_deps
           key: slicer-ios-deps-${{ env.ORCA_REF }}-v3
 
+      - name: Restore Phase 2 cache (iOS objects)
+        uses: actions/cache/restore@v4
+        with:
+          path: _orca_build_ios
+          key: slicer-ios-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            slicer-ios-obj-${{ env.ORCA_REF }}-
+
       - name: Build static libroamforge_slicer_ios.a
         run: |
           set -euo pipefail
           IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
           DEST="$PWD/_orca_headless/ios_deps/usr/local"
           mkdir -p _orca_headless_src/roamforge_cli dist-slicer-ios "$DEST/include/opencv2"
+          if [ ! -f "$DEST/include/libproc.h" ]; then
+            cat > "$DEST/include/libproc.h" <<'EOF'
+          #pragma once
+          #include <sys/types.h>
+          #define PROC_PIDPATHINFO_MAXSIZE 4096
+          inline int proc_pidpath(int, void *, uint32_t) { return 0; }
+          EOF
+          fi
           if [ ! -f "$DEST/include/opencv2/imgcodecs.hpp" ]; then
             cat > "$DEST/include/opencv2/imgcodecs.hpp" <<'EOF'
           #pragma once
@@ -771,6 +787,13 @@ jobs:
           cmake --build _orca_build_ios --target roamforge_slicer_ios
           cp _orca_build_ios/libroamforge_slicer_ios.a dist-slicer-ios/libroamforge_slicer_ios.a
           tar -czf roamforge-slicer-ios-arm64.tar.gz -C dist-slicer-ios .
+
+      - name: Save Phase 2 cache (iOS objects)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_build_ios
+          key: slicer-ios-obj-${{ env.ORCA_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/upload-artifact@v7
         with:
