@@ -673,8 +673,8 @@ jobs:
             mkdir -p /tmp/openssl_ios && tar -xzf /tmp/openssl.tar.gz -C /tmp/openssl_ios --strip-components=1
             (
               cd /tmp/openssl_ios
-              CROSS_TOP="$(xcode-select --print-path)/Platforms/iPhoneOS.platform/Developer" \
-              CROSS_SDK="iPhoneOS.sdk" \
+              export CROSS_TOP="$(xcode-select --print-path)/Platforms/iPhoneOS.platform/Developer"
+              export CROSS_SDK="iPhoneOS.sdk"
               CFLAGS="-miphoneos-version-min=15.0" \
               ./Configure ios64-cross no-shared no-tests no-afalgeng no-apps --prefix="$DEST" --openssldir="$DEST/ssl"
               make -j"$(sysctl -n hw.ncpu)" build_libs
