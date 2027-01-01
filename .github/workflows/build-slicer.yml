@@ -797,14 +797,22 @@ jobs:
                           continue
                       if fn.startswith("libopencv_") and fn != "libopencv_world.a":
                           continue
-                      if fn in ("libgmp.a", "libgmpxx.a", "libmpfr.a"):
-                          pass
                       full = os.path.realpath(os.path.join(dp, fn))
                       if full in seen or os.path.getsize(full) == 0:
                           continue
                       seen.add(full)
                       archives.append(full)
-          print(f"Merging {len(archives)} static archives...")
+          macos_only = []
+          for a in archives:
+              out = subprocess.run(["xcrun", "otool", "-l", a], capture_output=True, text=True).stdout
+              if "platform MACOS" in out or "\nplatform 1\n" in out or "cmd LC_VERSION_MIN_MACOSX" in out:
+                  macos_only.append(a)
+          if macos_only:
+              print("ERROR: The following static archives were built for macOS instead of iOS:")
+              for a in macos_only:
+                  print("  MACOS:", a)
+              raise SystemExit(1)
+          print(f"All {len(archives)} archives verified for iOS; merging...")
           with open("/tmp/ios_archives.filelist", "w", encoding="utf-8") as f:
               for a in archives:
                   f.write(a + "\n")
