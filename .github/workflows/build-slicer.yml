@@ -785,7 +785,42 @@ jobs:
             -DOPENSSL_CRYPTO_LIBRARY="$DEST/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$DEST/lib/libssl.a" \
             -DCURL_LIBRARY="$DEST/lib/libcurl.a" -DCURL_INCLUDE_DIR="$DEST/include"
           cmake --build _orca_build_ios --target roamforge_slicer_ios
-          cp _orca_build_ios/libroamforge_slicer_ios.a dist-slicer-ios/libroamforge_slicer_ios.a
+          echo "Collecting static archives for self-contained libroamforge_slicer_ios.a..."
+          python3 - <<'PY'
+          import os, subprocess
+          seen = set()
+          archives = []
+          for root in ("_orca_build_ios", "_orca_headless/ios_deps/usr/local/lib"):
+              for dp, _, fns in os.walk(root):
+                  for fn in sorted(fns):
+                      if not fn.endswith(".a"):
+                          continue
+                      if fn.startswith("libopencv_") and fn != "libopencv_world.a":
+                          continue
+                      if fn in ("libgmp.a", "libgmpxx.a", "libmpfr.a"):
+                          pass
+                      full = os.path.realpath(os.path.join(dp, fn))
+                      if full in seen or os.path.getsize(full) == 0:
+                          continue
+                      seen.add(full)
+                      archives.append(full)
+          print(f"Merging {len(archives)} static archives...")
+          with open("/tmp/ios_archives.filelist", "w", encoding="utf-8") as f:
+              for a in archives:
+                  f.write(a + "\n")
+          subprocess.run([
+              "libtool", "-static", "-no_warning_for_no_symbols",
+              "-filelist", "/tmp/ios_archives.filelist",
+              "-o", "dist-slicer-ios/libroamforge_slicer_ios.a",
+          ], check=True)
+          PY
+          ls -lh dist-slicer-ios/libroamforge_slicer_ios.a
+          nm -gU dist-slicer-ios/libroamforge_slicer_ios.a | grep -E " _rf_slice_stl$" | head -n 5
+          SIZE="$(stat -f%z dist-slicer-ios/libroamforge_slicer_ios.a)"
+          if [ "$SIZE" -lt 5000000 ]; then
+            echo "::error::Merged libroamforge_slicer_ios.a is unexpectedly small (${SIZE} bytes)"
+            exit 1
+          fi
           tar -czf roamforge-slicer-ios-arm64.tar.gz -C dist-slicer-ios .
 
       - name: Save Phase 2 cache (iOS objects)
