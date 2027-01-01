@@ -18,3 +18,23 @@ services:
       # - ORCA_SLICER_BIN=/opt/orcaslicer/AppRun
       # - USE_XVFB=1
     restart: unless-stopped
+
+  roamforge-mcp:
+    profiles: ["mcp"]
+    build:
+      context: ..
+      dockerfile: Dockerfile.mcp
+    command: []
+    ports:
+      - "8787:8787"
+    environment:
+      - PORT=8787
+      - ENABLE_MCP=1
+      - SLICE_TIMEOUT_SEC=180
+      # - ROAMFORGE_API_KEY=change-me
+      # - PRINTER_URL=http://192.168.1.50:7125
+      # - PRINTER_HOST=192.168.1.50
+      # - PRINTER_TCP_PORT=8899
+      # - CAMERA_SNAPSHOT_URL=http://192.168.1.50:8080/?action=snapshot
+      # - MCP_TOOLS=get_server_health,slice_stl,get_printer_status,get_camera_snapshot
+    restart: unless-stopped

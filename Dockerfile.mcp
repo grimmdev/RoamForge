@@ -1,13 +1,27 @@
-FROM python:3.15-slim
+# Multi-stage Dockerfile for the headless MCP-only Rust RoamForge server.
+# Defaults to stdio transport for MCP clients; override command with [] or set
+# PORT=8787 to run the HTTP JSON-RPC endpoint (POST /mcp).
+FROM rust:1-slim-bookworm AS builder
+WORKDIR /build
+COPY native/roamforge_core ./roamforge_core
+COPY native/roamforge_server ./roamforge_server
+WORKDIR /build/roamforge_server
+RUN cargo build --release
+
+FROM debian:bookworm-slim
 
 LABEL org.opencontainers.image.source="https://github.com/grimmdev/RoamForge" \
-      org.opencontainers.image.description="RoamForge MCP server for FlashForge 3D printers (Moonraker/Z-Mod)" \
+      org.opencontainers.image.description="RoamForge headless MCP-only server for FlashForge and Klipper 3D printers" \
       org.opencontainers.image.licenses="MIT" \
       io.modelcontextprotocol.server.name="io.github.grimmdev/roamforge"
 
-ENV PYTHONUNBUFFERED=1
-
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY server/mcp_stdio.py ./server/mcp_stdio.py
+COPY --from=builder /build/roamforge_server/target/release/roamforge_server /usr/local/bin/roamforge_server
 
-ENTRYPOINT ["python", "server/mcp_stdio.py"]
+ENV ENABLE_MCP=1
+ENV PORT=8787
+EXPOSE 8787
+
+ENTRYPOINT ["roamforge_server"]
+CMD ["--stdio"]

@@ -63,6 +63,21 @@ docker run -d \
 
 When using the built-in web UI at `http://<server-ip>:8088`, it automatically points slicing requests to the same server origin.
 
+## Headless MCP-Only Image
+
+For MCP clients without the Flutter web UI, use `ghcr.io/grimmdev/roamforge-mcp:latest` (built from `Dockerfile.mcp` with the Rust server):
+
+```bash
+# stdio transport (default) for Claude Desktop, Cursor, and other MCP hosts
+docker run -i --rm \
+  -e PRINTER_HOST=192.168.1.50 \
+  -e PRINTER_URL=http://192.168.1.50:7125 \
+  ghcr.io/grimmdev/roamforge-mcp:latest
+
+# HTTP JSON-RPC transport (POST /mcp) on port 8787
+docker compose --profile mcp up -d roamforge-mcp
+```
+
 ## Endpoints
 
 - `GET /` serves the full RoamForge web UI (when built into `server/static`).
