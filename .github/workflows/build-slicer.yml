@@ -794,6 +794,35 @@ jobs:
             -DCURL_LIBRARY="$DEST/lib/libcurl.a" -DCURL_INCLUDE_DIR="$DEST/include"
           cmake --build _orca_build_ios --target roamforge_slicer_ios
           fi
+          # Rebuild GMP/MPFR for iOS arm64 if the cached archives were built for macOS
+          if xcrun otool -l "$DEST/lib/libgmp.a" 2>/dev/null | grep -m 3 -E 'platform |LC_VERSION_MIN' | grep -qE 'MACOS|platform 1|LC_VERSION_MIN_MACOSX'; then
+            echo "Rebuilding GMP 6.3.0 and MPFR 4.2.1 for iOS arm64..."
+            IOS_CC="$(xcrun --sdk iphoneos --find clang)"
+            IOS_CXX="$(xcrun --sdk iphoneos --find clang++)"
+            IOS_FLAGS="-arch arm64 -isysroot $IOS_SYSROOT -miphoneos-version-min=15.0 -O2"
+            curl -fsSL https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz -o /tmp/gmp.tar.xz
+            rm -rf /tmp/gmp_ios && mkdir -p /tmp/gmp_ios
+            tar -xf /tmp/gmp.tar.xz -C /tmp/gmp_ios --strip-components=1
+            (
+              cd /tmp/gmp_ios
+              CC="$IOS_CC" CXX="$IOS_CXX" CFLAGS="$IOS_FLAGS" CXXFLAGS="$IOS_FLAGS" \
+              ./configure --host=aarch64-apple-darwin --prefix="$DEST" \
+                --enable-static --disable-shared --enable-cxx --disable-assembly
+              make -j"$(sysctl -n hw.ncpu)"
+              make install
+            )
+            curl -fsSL https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.1.tar.xz -o /tmp/mpfr.tar.xz
+            rm -rf /tmp/mpfr_ios && mkdir -p /tmp/mpfr_ios
+            tar -xf /tmp/mpfr.tar.xz -C /tmp/mpfr_ios --strip-components=1
+            (
+              cd /tmp/mpfr_ios
+              CC="$IOS_CC" CFLAGS="$IOS_FLAGS" \
+              ./configure --host=aarch64-apple-darwin --prefix="$DEST" \
+                --with-gmp="$DEST" --enable-static --disable-shared
+              make -j"$(sysctl -n hw.ncpu)"
+              make install
+            )
+          fi
           echo "Collecting static archives for self-contained libroamforge_slicer_ios.a..."
           python3 - <<'PY'
           import os, subprocess
