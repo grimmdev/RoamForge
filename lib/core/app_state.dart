@@ -387,6 +387,9 @@ class AppState extends ChangeNotifier {
     if (kIsWeb && _remoteSlicerUrl.isEmpty) {
       _remoteSlicerUrl = Uri.base.origin;
     }
+    if (kIsWeb) {
+      await _loadStateFromServer();
+    }
 
     if (_mcpEnabled && isDesktopMcpSupported) {
       try {
@@ -562,6 +565,106 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  bool _serverStateAvailable = false;
+
+  Map<String, String> _serverStateHeaders() {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    final key = _mcpApiKey.trim();
+    if (key.isNotEmpty) {
+      headers['X-API-Key'] = key;
+    }
+    return headers;
+  }
+
+  Future<void> _loadStateFromServer() async {
+    if (!kIsWeb) return;
+    final base = _remoteSlicerUrl.isNotEmpty ? _remoteSlicerUrl : Uri.base.origin;
+    try {
+      final resp = await http
+          .get(Uri.parse('$base/state'), headers: _serverStateHeaders())
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode != 200) return;
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! Map<String, dynamic>) return;
+      _serverStateAvailable = true;
+      final extra = decoded['extra'];
+      final webState = extra is Map<String, dynamic> ? extra['rf_web_state'] : null;
+      if (webState is Map<String, dynamic>) {
+        final rawPrinters = webState['printers'];
+        if (rawPrinters is List && rawPrinters.isNotEmpty) {
+          _printers = rawPrinters
+              .whereType<Map<String, dynamic>>()
+              .map(PrinterConfig.fromJson)
+              .toList();
+          final apId = webState['active_printer_id'] as String?;
+          _activePrinterId =
+              (apId != null && _printers.any((p) => p.id == apId))
+                  ? apId
+                  : _printers.first.id;
+        }
+        final rawSpools = webState['spools'];
+        if (rawSpools is List) {
+          _spools = rawSpools
+              .whereType<Map<String, dynamic>>()
+              .map(FilamentSpool.fromJson)
+              .toList();
+        }
+        final rawPresets = webState['temp_presets'];
+        if (rawPresets is List) {
+          _tempPresets = rawPresets
+              .whereType<Map<String, dynamic>>()
+              .map(TempPreset.fromJson)
+              .toList();
+        }
+        final rawScripts = webState['scripts'];
+        if (rawScripts is List) {
+          _scripts = rawScripts
+              .whereType<Map<String, dynamic>>()
+              .map(GcodeScript.fromJson)
+              .toList();
+        }
+        final rawHistory = webState['print_history'];
+        if (rawHistory is List) {
+          _printHistory = rawHistory
+              .whereType<Map<String, dynamic>>()
+              .map(PrintHistoryEntry.fromJson)
+              .toList();
+        }
+      }
+    } catch (_) {
+      // Static web hosting (e.g. GitHub Pages) has no /state endpoint; keep browser storage.
+    }
+  }
+
+  void _syncStateToServer() {
+    if (!kIsWeb || !_serverStateAvailable) return;
+    final base = _remoteSlicerUrl.isNotEmpty ? _remoteSlicerUrl : Uri.base.origin;
+    final body = jsonEncode({
+      'printers': _printers.map((p) => p.toJson()).toList(),
+      'active_printer_id': _activePrinterId,
+      'extra': {
+        'rf_web_state': {
+          'printers': _printers.map((p) => p.toJson()).toList(),
+          'active_printer_id': _activePrinterId,
+          'spools': _spools.map((s) => s.toJson()).toList(),
+          'temp_presets': _tempPresets.map((p) => p.toJson()).toList(),
+          'scripts': _scripts.map((s) => s.toJson()).toList(),
+          'print_history': _printHistory.map((h) => h.toJson()).toList(),
+        },
+      },
+    });
+    unawaited(
+      http
+          .put(
+            Uri.parse('$base/state'),
+            headers: _serverStateHeaders(),
+            body: body,
+          )
+          .timeout(const Duration(seconds: 5))
+          .catchError((_) => http.Response('', 500)),
+    );
+  }
+
   Future<void> _savePrinters() async {
     await _store.writeString(_kPrintersKey, PrinterConfig.encodeList(_printers));
     if (_activePrinterId != null) {
@@ -569,6 +672,7 @@ class AppState extends ChangeNotifier {
     } else {
       await _store.delete(_kActivePrinterIdKey);
     }
+    _syncStateToServer();
   }
 
   Future<void> selectPrinter(String id, {bool autoConnect = false}) async {
@@ -866,6 +970,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _saveTempPresets() async {
     await _store.writeString(_kTempPresetsKey, TempPreset.encodeList(_tempPresets));
+    _syncStateToServer();
   }
 
   Future<void> upsertTempPreset(TempPreset preset) async {
@@ -894,6 +999,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _saveScripts() async {
     await _store.writeString(_kScriptsKey, GcodeScript.encodeList(_scripts));
+    _syncStateToServer();
   }
 
   Future<void> upsertScript(GcodeScript script) async {
@@ -1011,6 +1117,7 @@ class AppState extends ChangeNotifier {
       _kSpoolsKey,
       jsonEncode(_spools.map((s) => s.toJson()).toList()),
     );
+    _syncStateToServer();
   }
 
   Future<void> deleteSpool(String id) async {
@@ -1020,6 +1127,7 @@ class AppState extends ChangeNotifier {
       _kSpoolsKey,
       jsonEncode(_spools.map((s) => s.toJson()).toList()),
     );
+    _syncStateToServer();
   }
 
   /// Optionally links an Inventory spool to a printer slot (or clears the link).
@@ -1038,6 +1146,7 @@ class AppState extends ChangeNotifier {
       _kSpoolsKey,
       jsonEncode(_spools.map((s) => s.toJson()).toList()),
     );
+    _syncStateToServer();
   }
 
   Future<void> _addPrintHistory(PrintHistoryEntry entry) async {
@@ -1050,6 +1159,7 @@ class AppState extends ChangeNotifier {
       _kPrintHistoryKey,
       jsonEncode(_printHistory.map((e) => e.toJson()).toList()),
     );
+    _syncStateToServer();
   }
 
   Future<void> setNotificationsEnabled(bool enabled) async {

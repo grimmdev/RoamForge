@@ -54,6 +54,10 @@ pub struct TempSample {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppDataStore {
     #[serde(default)]
+    pub printers: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub active_printer_id: Option<String>,
+    #[serde(default)]
     pub temp_presets: Vec<TempPreset>,
     #[serde(default)]
     pub gcode_scripts: Vec<GcodeScript>,
@@ -63,6 +67,8 @@ pub struct AppDataStore {
     pub print_history: Vec<PrintHistoryEntry>,
     #[serde(default)]
     pub temp_history: Vec<TempSample>,
+    #[serde(default)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl AppDataStore {
