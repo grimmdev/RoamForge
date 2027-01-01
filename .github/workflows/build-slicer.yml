@@ -12,7 +12,7 @@ on:
         required: false
         default: "slicer-core-v1"
       platforms:
-        description: "Comma-separated platforms to build (all, windows, linux, android, macos)"
+        description: "Comma-separated platforms to build (all, windows, linux, android, macos, ios)"
         required: false
         default: "all"
       android_abi:
@@ -595,3 +595,88 @@ jobs:
           name: "Prebuilt Headless Slicer Core (${{ env.SLICER_TAG }})"
           prerelease: true
           files: roamforge-slicer-macos.tar.gz
+
+  build-slicer-ios:
+    name: Build iOS arm64 static libslic3r library
+    if: ${{ (github.event.inputs.platforms || 'all') == 'all' || contains(github.event.inputs.platforms || 'all', 'ios') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: brew install cmake ninja autoconf automake libtool pkg-config m4
+
+      - name: Restore iOS slicer deps cache
+        id: cache-deps
+        uses: actions/cache/restore@v4
+        with:
+          path: _orca_headless/ios_deps
+          key: slicer-ios-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
+        run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
+
+      - name: Build minimal headless iOS arm64 deps (on cache miss)
+        id: build-deps
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          cmake -S _orca_headless_src/deps -B _orca_headless_src/build_deps_ios -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
+            -DDESTDIR="$PWD/_orca_headless/ios_deps"
+          cmake --build _orca_headless_src/build_deps_ios --target \
+            dep_ZLIB dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_JPEG
+
+      - name: Save iOS slicer deps cache
+        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: _orca_headless/ios_deps
+          key: slicer-ios-deps-${{ env.ORCA_REF }}-v1
+
+      - name: Build static libroamforge_slicer_ios.a
+        run: |
+          set -euo pipefail
+          IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          mkdir -p _orca_headless_src/roamforge_cli dist-slicer-ios
+          cp native/roamforge_slicer/roamforge_slicer_ffi.cpp _orca_headless_src/roamforge_cli/roamforge_slicer_ffi.cpp
+          python3 - <<'PY'
+          p = "_orca_headless_src/CMakeLists.txt"
+          s = open(p, "r", encoding="utf-8").read()
+          s += """
+          add_library(roamforge_slicer_ios STATIC roamforge_cli/roamforge_slicer_ffi.cpp)
+          target_link_libraries(roamforge_slicer_ios PRIVATE libslic3r)
+          target_include_directories(roamforge_slicer_ios PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/deps_src" "${CMAKE_BINARY_DIR}/src/libslic3r")
+          """
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          cmake -S _orca_headless_src -B _orca_build_ios -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DSLIC3R_STATIC=1 -DSLIC3R_GUI=0 -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 -DSLIC3R_ENC_CHECK=OFF \
+            -DCMAKE_PREFIX_PATH="$PWD/_orca_headless/ios_deps/usr/local"
+          cmake --build _orca_build_ios --target roamforge_slicer_ios
+          cp _orca_build_ios/libroamforge_slicer_ios.a dist-slicer-ios/libroamforge_slicer_ios.a
+          tar -czf roamforge-slicer-ios-arm64.tar.gz -C dist-slicer-ios .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-slicer-ios-arm64
+          path: roamforge-slicer-ios-arm64.tar.gz
+
+      - name: Publish iOS slicer bundle to ${{ env.SLICER_TAG }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.SLICER_TAG }}
+          name: "Prebuilt Headless Slicer Core (${{ env.SLICER_TAG }})"
+          prerelease: true
+          files: roamforge-slicer-ios-arm64.tar.gz
