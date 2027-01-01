@@ -6,7 +6,7 @@ description = "Headless cross-platform core for RoamForge (models, STL/G-code pa
 license = "MIT"
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib", "rlib", "staticlib"]
 
 [dependencies]
 aes-gcm = "0.10"

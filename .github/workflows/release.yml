@@ -606,6 +606,25 @@ jobs:
 
       - name: Build unsigned iOS release IPA
         run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-ios
+          cargo build --release --target aarch64-apple-ios --manifest-path native/roamforge_core/Cargo.toml
+          mkdir -p ios/Frameworks
+          cp native/roamforge_core/target/aarch64-apple-ios/release/libroamforge_core.a ios/Frameworks/libroamforge_core.a
+          LDFLAGS='$(inherited) -force_load $(SRCROOT)/Frameworks/libroamforge_core.a'
+          URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-ios-arm64.tar.gz"
+          if curl -fsSL "$URL" -o /tmp/slicer-ios.tar.gz; then
+            tar -xzf /tmp/slicer-ios.tar.gz -C ios/Frameworks/
+            if [ -f ios/Frameworks/libroamforge_slicer_ios.a ]; then
+              LDFLAGS="$LDFLAGS"' -force_load $(SRCROOT)/Frameworks/libroamforge_slicer_ios.a -lc++'
+            fi
+          else
+            echo "::warning::Prebuilt slicer-core-v1 iOS bundle not found yet; iOS IPA will include roamforge_core only."
+          fi
+          XCCONFIG="ios/Flutter/Release.xcconfig"
+          if [ -f "$XCCONFIG" ]; then
+            printf '\nOTHER_LDFLAGS = %s\n' "$LDFLAGS" >> "$XCCONFIG"
+          fi
           flutter build ios --release --no-codesign
           rm -rf Payload roamforge-ios-unsigned.ipa
           mkdir -p Payload

@@ -60,6 +60,14 @@ class RoamForgeCoreBridge {
   static ffi.DynamicLibrary? _ensureLoaded() {
     if (_loaded) return _lib;
     _loaded = true;
+    if (Platform.isIOS) {
+      try {
+        _lib = ffi.DynamicLibrary.process();
+        return _lib;
+      } catch (_) {
+        return null;
+      }
+    }
     final candidates = _libraryCandidates();
     for (final path in candidates) {
       try {
@@ -92,7 +100,12 @@ class RoamForgeCoreBridge {
       ];
     }
     if (Platform.isMacOS) {
-      return ['libroamforge_core.dylib'];
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      return [
+        '$exeDir/libroamforge_core.dylib',
+        'native/roamforge_core/target/release/libroamforge_core.dylib',
+        'libroamforge_core.dylib',
+      ];
     }
     return const [];
   }
