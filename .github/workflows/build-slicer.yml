@@ -620,7 +620,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: _orca_headless/ios_deps
-          key: slicer-ios-deps-${{ env.ORCA_REF }}-v1
+          key: slicer-ios-deps-${{ env.ORCA_REF }}-v2
 
       - name: Clone OrcaSlicer (${{ env.ORCA_REF }})
         run: git clone --depth 1 --branch "${{ env.ORCA_REF }}" https://github.com/OrcaSlicer/OrcaSlicer.git _orca_headless_src
@@ -641,14 +641,14 @@ jobs:
             -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
             -DDESTDIR="$PWD/_orca_headless/ios_deps"
           cmake --build _orca_headless_src/build_deps_ios --target \
-            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_JPEG
+            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenCV
 
       - name: Save iOS slicer deps cache
         if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: _orca_headless/ios_deps
-          key: slicer-ios-deps-${{ env.ORCA_REF }}-v1
+          key: slicer-ios-deps-${{ env.ORCA_REF }}-v2
 
       - name: Build static libroamforge_slicer_ios.a
         run: |
