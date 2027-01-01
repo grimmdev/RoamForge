@@ -107,6 +107,22 @@ jobs:
           Copy-Item "${{ runner.temp }}/_orca_build_win/roamforge_slicer.dll" dist-slicer-win/
           Copy-Item _orca_headless/win_deps/usr/local/bin/libgmp-10.dll dist-slicer-win/
           Copy-Item _orca_headless/win_deps/usr/local/bin/libmpfr-4.dll dist-slicer-win/
+          # Bundle required OpenCASCADE and oneTBB runtime DLLs alongside roamforge_slicer.dll
+          $depDllDirs = @(
+            "_orca_headless/win_deps/usr/local/bin",
+            "_orca_headless/win_deps/usr/local/win64/vc14/bin",
+            "_orca_headless/win_deps/usr/local/win64/vc14/bind"
+          )
+          $runtimePatterns = @("TK*.dll", "tbb*.dll", "irml.dll", "libittnotify.dll")
+          foreach ($dir in $depDllDirs) {
+            if (Test-Path $dir) {
+              foreach ($pat in $runtimePatterns) {
+                Get-ChildItem -Path $dir -Filter $pat -File -ErrorAction SilentlyContinue | ForEach-Object {
+                  Copy-Item $_.FullName dist-slicer-win/ -Force
+                }
+              }
+            }
+          }
           Compress-Archive -Path dist-slicer-win/* -DestinationPath roamforge-slicer-windows-x64.zip -Force
 
       - name: Save Phase 2 cache (Windows objects)

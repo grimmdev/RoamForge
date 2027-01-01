@@ -38,6 +38,14 @@ venv/
 app.*.symbols
 app.*.map.json
 
+# Local WebAssembly slicer research/build scratch
+_wasm_research/
+# Prebuilt AGPL-3.0 Wasm slicer bundle fetched during CI (keep NOTICE.md tracked)
+web/engine/*
+!web/engine/NOTICE.md
+# Rust build outputs
+native/*/target/
+
 # Android artifacts and local signing
 /android/app/debug
 /android/app/profile

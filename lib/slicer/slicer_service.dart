@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../core/roamforge_core_bridge.dart';
 import 'local_slicer.dart';
 
 class SliceJobOptions {
@@ -90,7 +91,46 @@ class SliceJobOptions {
 
   bool get enableBrim => brimType != 'no_brim';
 
+  Map<String, dynamic> _toCoreOptionsMap() => {
+        'layer_height': layerHeight,
+        'initial_layer_height': initialLayerHeight,
+        'seam_position': seamPosition,
+        'wall_loops': wallLoops,
+        'top_shell_layers': topShellLayers,
+        'bottom_shell_layers': bottomShellLayers,
+        'infill_percent': infillPercent,
+        'infill_pattern': infillPattern,
+        'outer_wall_speed': outerWallSpeed,
+        'inner_wall_speed': innerWallSpeed,
+        'infill_speed': infillSpeed,
+        'travel_speed': travelSpeed,
+        'enable_supports': enableSupports,
+        'support_type': supportType,
+        'support_threshold_angle': supportThresholdAngle,
+        'support_on_build_plate_only': supportOnBuildPlateOnly,
+        'brim_type': brimType,
+        'brim_width': brimWidth,
+        'skirt_loops': skirtLoops,
+        'nozzle_temp': nozzleTemp,
+        'bed_temp': bedTemp,
+        'fan_max_speed': fanMaxSpeed,
+        'gcode_flavor': gcodeFlavor,
+        'plate_width': plateWidth,
+        'plate_depth': plateDepth,
+        'plate_height': plateHeight,
+        'nozzle_diameter': nozzleDiameter,
+        'start_gcode': startGcode,
+        'end_gcode': endGcode,
+        'scale': scale,
+        'rotation_z_deg': rotationZDeg,
+      };
+
   Map<String, dynamic> toMachineProfileJson() {
+    if (RoamForgeCoreBridge.isAvailable) {
+      final res = RoamForgeCoreBridge.buildOrcaProfiles(_toCoreOptionsMap());
+      final m = res?['machine'];
+      if (m is Map<String, dynamic>) return m;
+    }
     final w = plateWidth.round();
     final d = plateDepth.round();
     final h = plateHeight.round();
@@ -111,6 +151,11 @@ class SliceJobOptions {
   }
 
   Map<String, dynamic> toProcessProfileJson() {
+    if (RoamForgeCoreBridge.isAvailable) {
+      final res = RoamForgeCoreBridge.buildOrcaProfiles(_toCoreOptionsMap());
+      final p = res?['process'];
+      if (p is Map<String, dynamic>) return p;
+    }
     return {
       'type': 'process',
       'from': 'system',
@@ -140,6 +185,11 @@ class SliceJobOptions {
   }
 
   Map<String, dynamic> toFilamentProfileJson() {
+    if (RoamForgeCoreBridge.isAvailable) {
+      final res = RoamForgeCoreBridge.buildOrcaProfiles(_toCoreOptionsMap());
+      final f = res?['filament'];
+      if (f is Map<String, dynamic>) return f;
+    }
     return {
       'type': 'filament',
       'from': 'system',

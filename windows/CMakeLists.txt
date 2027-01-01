@@ -93,6 +93,14 @@ install(DIRECTORY "${NATIVE_ASSETS_DIR}"
    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
    COMPONENT Runtime)
 
+# Bundle roamforge_core.dll when built locally or in CI.
+set(ROAMFORGE_CORE_DLL "${CMAKE_CURRENT_SOURCE_DIR}/../native/roamforge_core/target/release/roamforge_core.dll")
+if(EXISTS "${ROAMFORGE_CORE_DLL}")
+  install(FILES "${ROAMFORGE_CORE_DLL}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
+
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")

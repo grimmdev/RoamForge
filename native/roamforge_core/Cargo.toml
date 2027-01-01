@@ -1,0 +1,24 @@
+[package]
+name = "roamforge_core"
+version = "0.1.0"
+edition = "2021"
+description = "Headless cross-platform core for RoamForge (models, STL/G-code parsers, slicer contracts, FlashForge/Moonraker helpers, hybrid PQ crypto, local store, MCP tool schemas)"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+hkdf = "0.12"
+ml-kem = "0.2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }

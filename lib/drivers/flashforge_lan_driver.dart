@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/models/printer_models.dart';
+import '../core/roamforge_core_bridge.dart';
 import 'printer_driver.dart';
 import 'tcp_client.dart';
 
@@ -156,7 +157,22 @@ class FlashforgeLanDriver implements PrinterDriver {
   Future<void> _pollTcp() async {
     try {
       final tempResp = await _sendTcp('~M105');
-      // Parse standard FlashForge response: T0:210.0 /210.0 B:60.0 /60.0
+      // Prefer native Rust parser from roamforge_core when available.
+      final parsed = RoamForgeCoreBridge.parseFlashForgeM105(tempResp);
+      if (parsed != null) {
+        final nozzle = parsed['nozzle'] as Map<String, dynamic>?;
+        final bed = parsed['bed'] as Map<String, dynamic>?;
+        if (nozzle != null || bed != null) {
+          _emitTelemetry(_telemetry.copyWith(
+            nozzleTemp: (nozzle?['current'] as num?)?.toDouble() ?? _telemetry.nozzleTemp,
+            nozzleTarget: (nozzle?['target'] as num?)?.toDouble() ?? _telemetry.nozzleTarget,
+            bedTemp: (bed?['current'] as num?)?.toDouble() ?? _telemetry.bedTemp,
+            bedTarget: (bed?['target'] as num?)?.toDouble() ?? _telemetry.bedTarget,
+          ));
+          return;
+        }
+      }
+      // Fallback regex parser for web builds.
       final tMatch = RegExp(r'T\d*:([\d.]+)\s*/([\d.]+)').firstMatch(tempResp);
       final bMatch = RegExp(r'B:([\d.]+)\s*/([\d.]+)').firstMatch(tempResp);
       _emitTelemetry(_telemetry.copyWith(

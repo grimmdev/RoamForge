@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../core/roamforge_core_bridge.dart';
+
 class Vec3 {
   final double x;
   final double y;
@@ -94,6 +96,53 @@ class StlMesh {
 /// Pure-Dart parser supporting both Binary and ASCII STL files.
 class StlParser {
   static StlMesh parse(Uint8List bytes, {String name = 'model.stl'}) {
+    if (RoamForgeCoreBridge.isAvailable) {
+      final data = RoamForgeCoreBridge.parseStlFull(bytes);
+      if (data != null && !data.containsKey('error')) {
+        final rawTris = data['triangles'];
+        final summary = data['summary'];
+        if (rawTris is List && summary is Map<String, dynamic>) {
+          final minL = (summary['min'] as List).cast<num>();
+          final maxL = (summary['max'] as List).cast<num>();
+          final minX = minL[0].toDouble();
+          final minY = minL[1].toDouble();
+          final minZ = minL[2].toDouble();
+          final maxX = maxL[0].toDouble();
+          final maxY = maxL[1].toDouble();
+          final maxZ = maxL[2].toDouble();
+          final cx = (minX + maxX) * 0.5;
+          final cy = (minY + maxY) * 0.5;
+          final tris = <StlTriangle>[];
+          for (final item in rawTris) {
+            if (item is Map) {
+              final a = (item['a'] as List).cast<num>();
+              final b = (item['b'] as List).cast<num>();
+              final c = (item['c'] as List).cast<num>();
+              final va = Vec3(a[0].toDouble() - cx, a[1].toDouble() - cy, a[2].toDouble() - minZ);
+              final vb = Vec3(b[0].toDouble() - cx, b[1].toDouble() - cy, b[2].toDouble() - minZ);
+              final vc = Vec3(c[0].toDouble() - cx, c[1].toDouble() - cy, c[2].toDouble() - minZ);
+              final ab = Vec3(vb.x - va.x, vb.y - va.y, vb.z - va.z);
+              final ac = Vec3(vc.x - va.x, vc.y - va.y, vc.z - va.z);
+              final nx = ab.y * ac.z - ab.z * ac.y;
+              final ny = ab.z * ac.x - ab.x * ac.z;
+              final nz = ab.x * ac.y - ab.y * ac.x;
+              final nl = math.sqrt(nx * nx + ny * ny + nz * nz);
+              final normal = nl > 1e-9
+                  ? Vec3(nx / nl, ny / nl, nz / nl)
+                  : const Vec3(0, 0, 1);
+              tris.add(StlTriangle(a: va, b: vb, c: vc, normal: normal));
+            }
+          }
+          return StlMesh(
+            name: name,
+            triangles: tris,
+            min: Vec3(minX - cx, minY - cy, 0),
+            max: Vec3(maxX - cx, maxY - cy, maxZ - minZ),
+            triangleCountOverride: tris.length,
+          );
+        }
+      }
+    }
     if (_looksBinary(bytes)) {
       return _parseBinary(bytes, name);
     }
@@ -101,9 +150,42 @@ class StlParser {
   }
 
   /// Fast metadata-only parse for binary STLs (zero per-triangle heap objects).
-  /// Used when the Rust wgpu renderer parses the binary STL directly.
-  /// Falls back to full parse for ASCII STLs.
+  /// Uses native `roamforge_core` (Rust) via FFI when available; falls back to
+  /// pure Dart on web or ASCII STLs.
   static StlMesh parseMetadata(Uint8List bytes, {String name = 'model.stl'}) {
+    if (RoamForgeCoreBridge.isAvailable) {
+      final sum = RoamForgeCoreBridge.inspectStl(bytes);
+      if (sum != null && !sum.containsKey('error')) {
+        final triCount = (sum['triangle_count'] as num?)?.toInt() ?? 0;
+        if (triCount == 0) {
+          return StlMesh(
+            name: name,
+            triangles: const [],
+            min: const Vec3(0, 0, 0),
+            max: const Vec3(0, 0, 0),
+            triangleCountOverride: 0,
+          );
+        }
+        final minL = (sum['min'] as List).cast<num>();
+        final maxL = (sum['max'] as List).cast<num>();
+        final minX = minL[0].toDouble();
+        final minY = minL[1].toDouble();
+        final minZ = minL[2].toDouble();
+        final maxX = maxL[0].toDouble();
+        final maxY = maxL[1].toDouble();
+        final maxZ = maxL[2].toDouble();
+        final cx = (minX + maxX) * 0.5;
+        final cy = (minY + maxY) * 0.5;
+        return StlMesh(
+          name: name,
+          triangles: const [],
+          min: Vec3(minX - cx, minY - cy, 0),
+          max: Vec3(maxX - cx, maxY - cy, maxZ - minZ),
+          triangleCountOverride: triCount,
+        );
+      }
+    }
+
     if (!_looksBinary(bytes)) {
       return _parseAscii(utf8.decode(bytes, allowMalformed: true), name);
     }

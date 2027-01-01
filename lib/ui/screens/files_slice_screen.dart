@@ -1581,6 +1581,36 @@ class _FilesSliceScreenState extends State<FilesSliceScreen> {
                               IconButton(
                                 tooltip: 'Delete file',
                                 onPressed: () async {
+                                  final confirmed = await showDialog<bool>(
+                                    context: context,
+                                    builder: (dialogContext) => AlertDialog(
+                                      title: const Text('Delete file?'),
+                                      content: Text(
+                                        'Remove "${file.name}" from the printer? This cannot be undone.',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(dialogContext, false),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        FilledButton(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: Theme.of(dialogContext)
+                                                .colorScheme
+                                                .error,
+                                            foregroundColor: Theme.of(dialogContext)
+                                                .colorScheme
+                                                .onError,
+                                          ),
+                                          onPressed: () =>
+                                              Navigator.pop(dialogContext, true),
+                                          child: const Text('Delete'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed != true) return;
                                   await state.driver?.deleteFile(file.name);
                                   await state.refreshFiles();
                                 },

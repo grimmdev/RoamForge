@@ -96,6 +96,53 @@
         "panel": "shared"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Rust Core: Test (Windows)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["test", "--manifest-path", "native/roamforge_core/Cargo.toml"],
+      "group": "test",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Rust Core: Build Windows (Release)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["build", "--release", "--manifest-path", "native/roamforge_core/Cargo.toml"],
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Rust Core: Build Android (arm64-v8a)",
+      "type": "shell",
+      "command": "Push-Location native/roamforge_core; cargo ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release; Pop-Location",
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Rust Core: Check WebAssembly",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["check", "--manifest-path", "native/roamforge_core/Cargo.toml", "--target", "wasm32-unknown-unknown"],
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
     }
   ]
 }

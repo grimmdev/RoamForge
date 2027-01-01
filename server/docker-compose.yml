@@ -1,12 +1,20 @@
 services:
   roamforge-server:
-    build: .
-    container_name: roamforge-server
-    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: native/roamforge_server/Dockerfile
     ports:
-      - "8088:8088"
+      - "8088:8787"
     environment:
-      - USE_XVFB=1
+      - PORT=8787
+      - STATIC_DIR=/app/static
+      - ENABLE_MCP=1
       - SLICE_TIMEOUT_SEC=180
-      # Uncomment to require an X-API-Key header on public deployments:
       # - ROAMFORGE_API_KEY=change-me
+      # - PRINTER_URL=http://192.168.1.50:7125
+      # - PRINTER_HOST=192.168.1.50
+      # - PRINTER_TCP_PORT=8899
+      # - CAMERA_SNAPSHOT_URL=http://192.168.1.50:8080/?action=snapshot
+      # - ORCA_SLICER_BIN=/opt/orcaslicer/AppRun
+      # - USE_XVFB=1
+    restart: unless-stopped

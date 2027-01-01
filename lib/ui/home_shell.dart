@@ -60,11 +60,14 @@ class _HomeShellState extends State<HomeShell>
 
   void _navigate(int target) {
     if (target == _index) return;
+    final isWindows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
     setState(() {
       _index = target;
       _visited.add(target);
     });
-    _tabController.forward(from: 0);
+    if (!isWindows) {
+      _tabController.forward(from: 0);
+    }
   }
 
   static const _destinations = [
@@ -118,14 +121,34 @@ class _HomeShellState extends State<HomeShell>
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;
 
-    final activeScreen = IndexedStack(
-      index: _index,
-      children: [
-        DashboardScreen(onNavigate: _navigate),
-        _visited.contains(1) ? const ControlScreen() : const SizedBox.shrink(),
-        _visited.contains(2) ? const FilesSliceScreen() : const SizedBox.shrink(),
-        _visited.contains(3) ? const ManageScreen() : const SizedBox.shrink(),
-      ],
+    final activeScreen = RepaintBoundary(
+      child: IndexedStack(
+        index: _index,
+        children: [
+          TickerMode(
+            enabled: _index == 0,
+            child: DashboardScreen(onNavigate: _navigate),
+          ),
+          TickerMode(
+            enabled: _index == 1,
+            child: _visited.contains(1)
+                ? const ControlScreen()
+                : const SizedBox.shrink(),
+          ),
+          TickerMode(
+            enabled: _index == 2,
+            child: _visited.contains(2)
+                ? const FilesSliceScreen()
+                : const SizedBox.shrink(),
+          ),
+          TickerMode(
+            enabled: _index == 3,
+            child: _visited.contains(3)
+                ? const ManageScreen()
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
     );
 
     final isWindows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;

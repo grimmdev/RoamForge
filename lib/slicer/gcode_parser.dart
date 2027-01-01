@@ -1,3 +1,4 @@
+import '../core/roamforge_core_bridge.dart';
 import 'stl_parser.dart';
 
 class GcodeSegment {
@@ -62,6 +63,67 @@ class GcodeToolpath {
 /// Pure-Dart G-code parser for layer-by-layer preview on Android & Desktop.
 class GcodeParser {
   static GcodeToolpath parse(String text, {String name = 'preview.gcode'}) {
+    if (RoamForgeCoreBridge.isAvailable) {
+      final data = RoamForgeCoreBridge.parseGcodeFull(text);
+      if (data != null && !data.containsKey('error')) {
+        final rawLayers = data['layers'];
+        final summary = data['summary'];
+        if (rawLayers is List && summary is Map<String, dynamic>) {
+          final layers = <GcodeLayer>[];
+          var minX = double.infinity, minY = double.infinity, minZ = double.infinity;
+          var maxX = double.negativeInfinity, maxY = double.negativeInfinity, maxZ = double.negativeInfinity;
+          for (final item in rawLayers) {
+            if (item is! Map) continue;
+            final segs = <GcodeSegment>[];
+            final moves = item['moves'];
+            if (moves is List) {
+              for (final m in moves) {
+                if (m is! Map) continue;
+                final f = (m['from'] as List).cast<num>();
+                final t = (m['to'] as List).cast<num>();
+                final ext = m['extruding'] == true;
+                final end = Vec3(t[0].toDouble(), t[1].toDouble(), t[2].toDouble());
+                segs.add(GcodeSegment(
+                  start: Vec3(f[0].toDouble(), f[1].toDouble(), f[2].toDouble()),
+                  end: end,
+                  isExtruding: ext,
+                ));
+                if (ext) {
+                  if (end.x < minX) minX = end.x;
+                  if (end.y < minY) minY = end.y;
+                  if (end.z < minZ) minZ = end.z;
+                  if (end.x > maxX) maxX = end.x;
+                  if (end.y > maxY) maxY = end.y;
+                  if (end.z > maxZ) maxZ = end.z;
+                }
+              }
+            }
+            layers.add(GcodeLayer(
+              index: (item['index'] as num?)?.toInt() ?? layers.length,
+              z: (item['z'] as num?)?.toDouble() ?? 0.0,
+              segments: segs,
+            ));
+          }
+          final secs = (summary['estimated_time_seconds'] as num?)?.toInt();
+          String? estTime;
+          if (secs != null && secs > 0) {
+            final h = secs ~/ 3600;
+            final m = (secs % 3600) ~/ 60;
+            final s = secs % 60;
+            estTime = h > 0 ? '${h}h ${m}m ${s}s' : (m > 0 ? '${m}m ${s}s' : '${s}s');
+          }
+          return GcodeToolpath(
+            name: name,
+            layers: layers,
+            estimatedFilamentMm: (summary['filament_mm'] as num?)?.toDouble() ?? 0.0,
+            estimatedFilamentGrams: (summary['filament_grams'] as num?)?.toDouble(),
+            estimatedPrintTime: estTime,
+            min: minX.isFinite ? Vec3(minX, minY, minZ) : const Vec3(0, 0, 0),
+            max: maxX.isFinite ? Vec3(maxX, maxY, maxZ) : const Vec3(0, 0, 0),
+          );
+        }
+      }
+    }
     final layers = <GcodeLayer>[];
     var currentSegments = <GcodeSegment>[];
     var currentZ = 0.0;
@@ -242,12 +304,32 @@ class GcodeParser {
 
     flushLayer();
 
+    double? rustFilamentMm;
+    double? rustFilamentGrams;
+    String? rustPrintTime;
+    if (RoamForgeCoreBridge.isAvailable) {
+      final sum = RoamForgeCoreBridge.analyzeGcode(text);
+      if (sum != null) {
+        final mm = (sum['filament_mm'] as num?)?.toDouble();
+        if (mm != null && mm > 0) rustFilamentMm = mm;
+        final g = (sum['filament_grams'] as num?)?.toDouble();
+        if (g != null && g > 0) rustFilamentGrams = g;
+        final secs = (sum['estimated_time_seconds'] as num?)?.toInt();
+        if (secs != null && secs > 0) {
+          final h = secs ~/ 3600;
+          final m = (secs % 3600) ~/ 60;
+          final s = secs % 60;
+          rustPrintTime = h > 0 ? '${h}h ${m}m ${s}s' : (m > 0 ? '${m}m ${s}s' : '${s}s');
+        }
+      }
+    }
+
     return GcodeToolpath(
       name: name,
       layers: layers,
-      estimatedFilamentMm: headerFilamentMm ?? totalFilamentMm,
-      estimatedFilamentGrams: headerFilamentGrams,
-      estimatedPrintTime: headerPrintTime,
+      estimatedFilamentMm: rustFilamentMm ?? headerFilamentMm ?? totalFilamentMm,
+      estimatedFilamentGrams: rustFilamentGrams ?? headerFilamentGrams,
+      estimatedPrintTime: rustPrintTime ?? headerPrintTime,
       min: minX.isFinite ? Vec3(minX, minY, minZ) : const Vec3(0, 0, 0),
       max: maxX.isFinite ? Vec3(maxX, maxY, maxZ) : const Vec3(0, 0, 0),
     );

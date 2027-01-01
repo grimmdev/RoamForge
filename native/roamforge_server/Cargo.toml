@@ -1,0 +1,16 @@
+[package]
+name = "roamforge_server"
+version = "0.1.0"
+edition = "2021"
+description = "Headless Rust HTTP, FlashForge LAN proxy, and MCP server powered by roamforge_core"
+license = "MIT"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+base64 = "0.22"
+libloading = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+roamforge_core = { path = "../roamforge_core" }
+serde_json = "1.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "io-std", "time", "process"] }
+tower-http = { version = "0.6", features = ["fs"] }

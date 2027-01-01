@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:post_quantum_cryptography/post_quantum_cryptography.dart' as pqc;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../roamforge_core_bridge.dart';
+
 /// Abstraction for storing the 32-byte X-Wing root seed.
 /// Uses OS secure storage (Android Keystore / Windows DPAPI / Linux libsecret)
 /// in production, and can be swapped with an in-memory store in tests.
@@ -46,8 +48,9 @@ class InMemoryRootSeedBackend implements RootSeedBackend {
 /// not audited / not constant-time. For maximum assurance, pair with OS-level
 /// full-disk encryption and hardware-backed keystore storage (enabled here).
 class HybridEncryptedStore {
-  static const String algorithmLabel = 'X-Wing (ML-KEM-768 + X25519) + AES-256-GCM';
+  static const String algorithmLabel = 'X25519+ML-KEM-768+HKDF-SHA256+AES-256-GCM';
   static const String _rootSeedKey = 'rf_pqc_xwing_root_seed_v1';
+  static const String _rustKeypairKey = 'rf_pqc_rust_mlkem768_x25519_kp_v1';
   static const String _envelopePrefix = 'rf_enc_v1:';
 
   final RootSeedBackend _seedBackend;
@@ -55,6 +58,8 @@ class HybridEncryptedStore {
 
   Uint8List? _secretSeed;
   Uint8List? _publicKey;
+  Map<String, dynamic>? _rustKeypair;
+  Map<String, dynamic>? _rustPublicKey;
   SharedPreferences? _prefs;
 
   HybridEncryptedStore({RootSeedBackend? seedBackend})
@@ -79,6 +84,29 @@ class HybridEncryptedStore {
       _publicKey = pair.publicKey;
       await _seedBackend.write(_rootSeedKey, base64Encode(pair.secretKey));
     }
+
+    // Initialize constant-time RustCrypto X25519 + ML-KEM-768 keypair when native core is available.
+    if (RoamForgeCoreBridge.isAvailable) {
+      final rawKp = await _seedBackend.read(_rustKeypairKey);
+      Map<String, dynamic>? kp;
+      if (rawKp != null && rawKp.isNotEmpty) {
+        final decoded = jsonDecode(rawKp);
+        if (decoded is Map<String, dynamic>) kp = decoded;
+      }
+      if (kp == null) {
+        kp = RoamForgeCoreBridge.pqGenerateKeypair();
+        if (kp != null && !kp.containsKey('error')) {
+          await _seedBackend.write(_rustKeypairKey, jsonEncode(kp));
+        }
+      }
+      if (kp != null && !kp.containsKey('error')) {
+        _rustKeypair = kp;
+        _rustPublicKey = {
+          'x25519_public_b64': kp['x25519_public_b64'],
+          'mlkem768_ek_b64': kp['mlkem768_ek_b64'],
+        };
+      }
+    }
   }
 
   String _storageKey(String logicalKey) => '$_envelopePrefix$logicalKey';
@@ -91,7 +119,28 @@ class HybridEncryptedStore {
       throw StateError('HybridEncryptedStore.init() must be called before writeString().');
     }
 
-    // 1. Fresh hybrid post-quantum + classical key encapsulation.
+    // Prefer constant-time RustCrypto hybrid PQ encryption when roamforge_core is available.
+    final rustPk = _rustPublicKey;
+    if (rustPk != null) {
+      final env = RoamForgeCoreBridge.pqEncrypt(
+        rustPk,
+        Uint8List.fromList(utf8.encode(value)),
+      );
+      if (env != null && !env.containsKey('error')) {
+        final wrapped = jsonEncode({
+          'v': 2,
+          'alg': 'X25519+ML-KEM-768+HKDF-SHA256+AES-256-GCM',
+          'env': env,
+        });
+        await prefs.setString(_storageKey(key), wrapped);
+        if (prefs.containsKey(key)) {
+          await prefs.remove(key);
+        }
+        return;
+      }
+    }
+
+    // Fallback pure-Dart hybrid post-quantum + classical key encapsulation.
     final encap = pqc.mlKem768X25519.encapsulate(pk);
     try {
       final secretKey = SecretKey(encap.sharedSecret);
@@ -147,6 +196,16 @@ class HybridEncryptedStore {
     }
 
     final map = jsonDecode(rawEnvelope) as Map<String, dynamic>;
+    if (map['v'] == 2 && map['env'] is Map<String, dynamic>) {
+      final rustKp = _rustKeypair;
+      if (rustKp == null) return null;
+      final clear = RoamForgeCoreBridge.pqDecrypt(
+        rustKp,
+        map['env'] as Map<String, dynamic>,
+      );
+      return clear == null ? null : utf8.decode(clear);
+    }
+
     final kemCt = Uint8List.fromList(base64Decode(map['ct'] as String));
     final nonce = base64Decode(map['n'] as String);
     final cipherText = base64Decode(map['d'] as String);

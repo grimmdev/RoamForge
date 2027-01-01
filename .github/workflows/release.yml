@@ -53,8 +53,18 @@ jobs:
           key: pub-linux-${{ hashFiles('pubspec.lock') }}
           restore-keys: pub-linux-
 
+      - name: Fetch optional AGPL-3.0 Wasm slicer runtime (slicer-core-v1)
+        run: |
+          mkdir -p web/engine
+          URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-wasm-st.tar.gz"
+          if curl -fsSL "$URL" -o /tmp/slicer-wasm.tar.gz; then
+            tar -xzf /tmp/slicer-wasm.tar.gz -C web/engine/
+          else
+            echo "::warning::Prebuilt roamforge-slicer-wasm-st.tar.gz not found on slicer-core-v1 yet; continuing without bundled Wasm slicer."
+          fi
+
       - run: flutter pub get
-      - run: flutter build web --release
+      - run: flutter build web --release --wasm
 
       - uses: actions/upload-artifact@v7
         with:
@@ -98,7 +108,8 @@ jobs:
 
       - uses: docker/build-push-action@v6
         with:
-          context: ./server
+          context: .
+          file: native/roamforge_server/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -195,6 +206,13 @@ jobs:
             -o ../../android/app/src/main/jniLibs \
             build --release
 
+      - name: Build Rust core for Android
+        working-directory: native/roamforge_core
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
+            -o ../../android/app/src/main/jniLibs \
+            build --release
+
       - name: Fetch prebuilt headless slicer core (all Android ABIs)
         run: |
           set -euo pipefail
@@ -279,6 +297,9 @@ jobs:
 
       - name: Build Rust wgpu renderer for Windows
         run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
+
+      - name: Build Rust core for Windows
+        run: cargo build --release --manifest-path native/roamforge_core/Cargo.toml
 
       - name: Fetch prebuilt headless slicer core (windows-x64)
         shell: pwsh
@@ -401,12 +422,16 @@ jobs:
       - name: Build Rust wgpu renderer for Linux
         run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
 
+      - name: Build Rust core for Linux
+        run: cargo build --release --manifest-path native/roamforge_core/Cargo.toml
+
       - run: flutter pub get
       - run: flutter build linux --release
 
-      - name: Bundle Rust wgpu renderer and prebuilt slicer core
+      - name: Bundle Rust wgpu renderer, Rust core, and prebuilt slicer core
         run: |
           cp native/roamforge_renderer/target/release/libroamforge_renderer.so build/linux/x64/release/bundle/libroamforge_renderer.so
+          cp native/roamforge_core/target/release/libroamforge_core.so build/linux/x64/release/bundle/libroamforge_core.so
           URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-linux-x64.tar.gz"
           if curl -fsSL "$URL" -o /tmp/slicer-linux.tar.gz; then
             tar -xzf /tmp/slicer-linux.tar.gz -C build/linux/x64/release/bundle/
@@ -533,6 +558,9 @@ jobs:
       - name: Build Rust wgpu renderer for macOS
         run: cargo build --release --manifest-path native/roamforge_renderer/Cargo.toml
 
+      - name: Build Rust core for macOS
+        run: cargo build --release --manifest-path native/roamforge_core/Cargo.toml
+
       - name: Ensure macOS and iOS platform scaffolding
         run: |
           if [ ! -d macos ]; then
@@ -552,9 +580,10 @@ jobs:
       - name: Build macOS release app
         run: flutter build macos --release
 
-      - name: Bundle Rust wgpu renderer and prebuilt slicer core into macOS app
+      - name: Bundle Rust wgpu renderer, Rust core, and prebuilt slicer core into macOS app
         run: |
           cp native/roamforge_renderer/target/release/libroamforge_renderer.dylib build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/libroamforge_renderer.dylib
+          cp native/roamforge_core/target/release/libroamforge_core.dylib build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/libroamforge_core.dylib
           URL="https://github.com/${{ github.repository }}/releases/download/slicer-core-v1/roamforge-slicer-macos.tar.gz"
           if curl -fsSL "$URL" -o /tmp/slicer-macos.tar.gz; then
             tar -xzf /tmp/slicer-macos.tar.gz -C build/macos/Build/Products/Release/roamforge.app/Contents/MacOS/

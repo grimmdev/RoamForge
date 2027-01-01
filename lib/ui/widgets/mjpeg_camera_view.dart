@@ -44,6 +44,11 @@ class _MjpegCameraViewState extends State<MjpegCameraView>
   bool _connecting = true;
   bool _pausedForFullscreen = false;
   bool _pausedForLifecycle = false;
+  bool _pausedForTab = false;
+  bool _initialStreamStarted = false;
+
+  bool get _canStream =>
+      !_pausedForFullscreen && !_pausedForLifecycle && !_pausedForTab;
 
   // Touch forwarding queue (matches Z-Mod /screen/ JS implementation)
   final List<String> _touchQueue = [];
@@ -65,7 +70,29 @@ class _MjpegCameraViewState extends State<MjpegCameraView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _startStream();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (!_initialStreamStarted) {
+      _initialStreamStarted = true;
+      _pausedForTab = !visible;
+      if (_canStream) {
+        _startStream();
+      }
+      return;
+    }
+    if (!visible && !_pausedForTab) {
+      _pausedForTab = true;
+      _stopStream();
+    } else if (visible && _pausedForTab) {
+      _pausedForTab = false;
+      if (_canStream && mounted) {
+        _startStream();
+      }
+    }
   }
 
   @override
@@ -80,7 +107,7 @@ class _MjpegCameraViewState extends State<MjpegCameraView>
     } else if (state == AppLifecycleState.resumed) {
       if (_pausedForLifecycle) {
         _pausedForLifecycle = false;
-        if (!_pausedForFullscreen && mounted) {
+        if (_canStream && mounted) {
           _startStream();
         }
       }
@@ -92,7 +119,7 @@ class _MjpegCameraViewState extends State<MjpegCameraView>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.streamUrl != widget.streamUrl) {
       _stopStream();
-      if (!_pausedForFullscreen && !_pausedForLifecycle) {
+      if (_canStream) {
         _startStream();
       }
     }
@@ -395,7 +422,7 @@ class _MjpegCameraViewState extends State<MjpegCameraView>
                     const SizedBox(width: 6),
                     Text(
                       _isInteractive
-                          ? '${widget.label ?? "Screen"} (Interactive)'
+                          ? (widget.label ?? 'Screen')
                           : (widget.label ?? 'Camera'),
                       style: const TextStyle(
                         color: Colors.white,

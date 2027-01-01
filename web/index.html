@@ -25,6 +25,14 @@
   </style>
 </head>
 <body>
+  <script src="slicer_worker_bridge.js" defer></script>
   <script src="flutter_bootstrap.js" async></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./rf_sw.js').catch(function () {});
+      });
+    }
+  </script>
 </body>
 </html>
