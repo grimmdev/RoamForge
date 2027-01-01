@@ -633,36 +633,77 @@ jobs:
         run: |
           set -euo pipefail
           IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
-          cmake -S _orca_headless_src/deps -B _orca_headless_src/build_deps_ios -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
-            -DDESTDIR="$PWD/_orca_headless/ios_deps"
-          cmake --build _orca_headless_src/build_deps_ios --target \
-            dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT dep_OpenSSL dep_CURL
           DEST="$PWD/_orca_headless/ios_deps/usr/local"
-          git clone --depth 1 --branch 4.10.0 https://github.com/opencv/opencv.git /tmp/opencv_ios_src
-          cmake -S /tmp/opencv_ios_src -B /tmp/opencv_ios_build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DCMAKE_INSTALL_PREFIX="$DEST" \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DBUILD_opencv_world=ON \
-            -DBUILD_LIST=core,imgproc,world \
-            -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_APPS=OFF \
-            -DBUILD_opencv_apps=OFF -DBUILD_opencv_java=OFF -DBUILD_opencv_python3=OFF \
-            -DBUILD_opencv_imgcodecs=OFF -DBUILD_opencv_videoio=OFF -DBUILD_opencv_highgui=OFF \
-            -DWITH_OPENCL=OFF -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_CAROTENE=OFF \
-            -DWITH_JPEG=OFF -DWITH_PNG=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF -DWITH_OPENEXR=OFF -DWITH_OPENJPEG=OFF -DWITH_QUIRC=OFF
-          cmake --build /tmp/opencv_ios_build --target install
+          if [ ! -f "$DEST/lib/libTBB.a" ] && [ ! -f "$DEST/lib/libtbb.a" ]; then
+            cmake -S _orca_headless_src/deps -B _orca_headless_src/build_deps_ios -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_SYSTEM_NAME=iOS \
+              -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+              -DCMAKE_OSX_ARCHITECTURES=arm64 \
+              -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+              -DSLIC3R_CAD=0 -DSLIC3R_OPENVDB=0 \
+              -DDESTDIR="$PWD/_orca_headless/ios_deps"
+            cmake --build _orca_headless_src/build_deps_ios --target \
+              dep_PNG dep_EXPAT dep_Boost dep_Cereal dep_Qhull dep_TBB dep_Eigen dep_CGAL dep_NLopt dep_libnoise dep_Draco dep_Assimp dep_JPEG dep_OCCT
+            git clone --depth 1 --branch 4.10.0 https://github.com/opencv/opencv.git /tmp/opencv_ios_src
+            cmake -S /tmp/opencv_ios_src -B /tmp/opencv_ios_build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_SYSTEM_NAME=iOS \
+              -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+              -DCMAKE_OSX_ARCHITECTURES=arm64 \
+              -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+              -DCMAKE_INSTALL_PREFIX="$DEST" \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DBUILD_opencv_world=ON \
+              -DBUILD_LIST=core,imgproc,world \
+              -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_APPS=OFF \
+              -DBUILD_opencv_apps=OFF -DBUILD_opencv_java=OFF -DBUILD_opencv_python3=OFF \
+              -DBUILD_opencv_imgcodecs=OFF -DBUILD_opencv_videoio=OFF -DBUILD_opencv_highgui=OFF \
+              -DWITH_OPENCL=OFF -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_CAROTENE=OFF \
+              -DWITH_JPEG=OFF -DWITH_PNG=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF -DWITH_OPENEXR=OFF -DWITH_OPENJPEG=OFF -DWITH_QUIRC=OFF
+            cmake --build /tmp/opencv_ios_build --target install
+          else
+            echo "Reusing cached OCCT/OpenCV/Boost/TBB iOS deps."
+          fi
+          if [ ! -f "$DEST/lib/libcrypto.a" ]; then
+            echo "Building static OpenSSL 3.3.2 for iOS arm64..."
+            curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.3.2/openssl-3.3.2.tar.gz -o /tmp/openssl.tar.gz
+            mkdir -p /tmp/openssl_ios && tar -xzf /tmp/openssl.tar.gz -C /tmp/openssl_ios --strip-components=1
+            (
+              cd /tmp/openssl_ios
+              CROSS_TOP="$(xcode-select --print-path)/Platforms/iPhoneOS.platform/Developer" \
+              CROSS_SDK="iPhoneOS.sdk" \
+              CFLAGS="-miphoneos-version-min=15.0" \
+              ./Configure ios64-cross no-shared no-tests no-afalgeng no-apps --prefix="$DEST" --openssldir="$DEST/ssl"
+              make -j"$(sysctl -n hw.ncpu)" build_libs
+              make install_dev
+            )
+          fi
+          if [ ! -f "$DEST/lib/libcurl.a" ]; then
+            echo "Building static libcurl 8.10.1 for iOS arm64..."
+            curl -fsSL https://github.com/curl/curl/releases/download/curl-8_10_1/curl-8.10.1.tar.gz -o /tmp/curl.tar.gz
+            mkdir -p /tmp/curl_ios && tar -xzf /tmp/curl.tar.gz -C /tmp/curl_ios --strip-components=1
+            cmake -S /tmp/curl_ios -B /tmp/curl_ios_build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_SYSTEM_NAME=iOS \
+              -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+              -DCMAKE_OSX_ARCHITECTURES=arm64 \
+              -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+              -DCMAKE_INSTALL_PREFIX="$DEST" \
+              -DCMAKE_FIND_ROOT_PATH="$DEST" \
+              -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+              -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+              -DBUILD_SHARED_LIBS=OFF -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF \
+              -DCURL_USE_OPENSSL=ON -DOPENSSL_ROOT_DIR="$DEST" \
+              -DOPENSSL_CRYPTO_LIBRARY="$DEST/lib/libcrypto.a" \
+              -DOPENSSL_SSL_LIBRARY="$DEST/lib/libssl.a" \
+              -DOPENSSL_INCLUDE_DIR="$DEST/include" \
+              -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF -DUSE_NGHTTP2=OFF -DUSE_LIBIDN2=OFF
+            cmake --build /tmp/curl_ios_build --target install
+          fi
 
       - name: Save iOS slicer deps cache
         if: steps.cache-deps.outputs.cache-hit != 'true' && steps.build-deps.outcome == 'success'
