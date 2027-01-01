@@ -18,9 +18,7 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final scheme = Theme.of(context).colorScheme;
-    final showMcp = !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.linux);
+    final showMcp = state.isDesktopMcpSupported;
 
     final appearanceSection = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

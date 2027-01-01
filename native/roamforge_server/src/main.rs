@@ -124,7 +124,9 @@ async fn health() -> impl IntoResponse {
 }
 
 async fn list_mcp_tools() -> impl IntoResponse {
-    Json(json!({ "tools": enabled_mcp_tools() }))
+    let enabled = mcp_enabled();
+    let tools = if enabled { enabled_mcp_tools() } else { Vec::new() };
+    Json(json!({ "enabled": enabled, "tools": tools }))
 }
 
 async fn inspect_stl(body: Bytes) -> impl IntoResponse {

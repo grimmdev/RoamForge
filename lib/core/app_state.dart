@@ -237,6 +237,11 @@ class AppState extends ChangeNotifier {
   int get sliceFanMaxSpeed => _sliceFanMaxSpeed;
 
   bool get mcpEnabled => _mcpEnabled;
+  bool get isDesktopMcpSupported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.macOS);
   int get mcpPort => _mcpPort;
   String get mcpApiKey => _mcpApiKey;
   Set<String> get mcpEnabledTools => Set.unmodifiable(_mcpEnabledTools);
@@ -383,10 +388,7 @@ class AppState extends ChangeNotifier {
       _remoteSlicerUrl = Uri.base.origin;
     }
 
-    if (_mcpEnabled &&
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.linux)) {
+    if (_mcpEnabled && isDesktopMcpSupported) {
       try {
         await _mcpServer.start(port: _mcpPort);
         _mcpError = null;
@@ -941,10 +943,7 @@ class AppState extends ChangeNotifier {
   Future<void> setMcpEnabled(bool enabled) async {
     _mcpEnabled = enabled;
     _mcpError = null;
-    if (enabled &&
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.linux)) {
+    if (enabled && isDesktopMcpSupported) {
       try {
         await _mcpServer.start(port: _mcpPort);
       } catch (e) {
@@ -961,10 +960,7 @@ class AppState extends ChangeNotifier {
   Future<void> setMcpPort(int port) async {
     _mcpPort = port.clamp(1024, 65535);
     _mcpError = null;
-    if (_mcpEnabled &&
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.linux)) {
+    if (_mcpEnabled && isDesktopMcpSupported) {
       try {
         await _mcpServer.start(port: _mcpPort);
       } catch (e) {
