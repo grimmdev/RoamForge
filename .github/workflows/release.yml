@@ -604,6 +604,42 @@ jobs:
         run: |
           ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/roamforge.app roamforge-macos.zip
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roamforge-macos
+          path: roamforge-macos.zip
+
+      - name: Attach macOS build to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            roamforge-macos.zip
+
+  build-ios:
+    name: Build iOS (unsigned IPA)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.x"
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Ensure iOS platform scaffolding
+        run: |
+          if [ ! -d ios ]; then
+            flutter create --platforms=ios --org dev.grimm --project-name roamforge .
+          fi
+
+      - run: flutter pub get
+
       - name: Build unsigned iOS release IPA
         run: |
           set -euo pipefail
@@ -634,20 +670,14 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: roamforge-macos
-          path: roamforge-macos.zip
-
-      - uses: actions/upload-artifact@v7
-        with:
           name: roamforge-ios-unsigned
           path: roamforge-ios-unsigned.ipa
 
-      - name: Attach Apple builds to GitHub Release
+      - name: Attach iOS build to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            roamforge-macos.zip
             roamforge-ios-unsigned.ipa
 
   publish-release:
