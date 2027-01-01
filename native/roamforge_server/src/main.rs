@@ -755,7 +755,51 @@ fn save_encrypted_store(
     let json = store.to_json().map_err(|e| e.to_string())?;
     let env = encrypt_hybrid(&kp.public_key(), json.as_bytes()).map_err(|e| e.to_string())?;
     let out = serde_json::to_string_pretty(&env).map_err(|e| e.to_string())?;
+    if let Some(parent) = Path::new(state_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
     std::fs::write(state_path, out).map_err(|e| e.to_string())
+}
+
+async fn get_state(headers: HeaderMap) -> Response {
+    if let Err(r) = check_auth(&headers) {
+        return r;
+    }
+    let val = with_store(|store| (false, serde_json::to_value(store).unwrap_or_else(|_| json!({}))));
+    Json(val).into_response()
+}
+
+async fn put_state(headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = check_auth(&headers) {
+        return r;
+    }
+    let txt = match std::str::from_utf8(&body) {
+        Ok(s) => s,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Request body must be valid UTF-8 JSON" })),
+            )
+                .into_response();
+        }
+    };
+    let incoming = match AppDataStore::from_json(txt) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("Invalid AppDataStore JSON: {e}") })),
+            )
+                .into_response();
+        }
+    };
+    let val = with_store(|store| {
+        *store = incoming.clone();
+        (true, json!({ "ok": true, "encryption": "X25519+ML-KEM-768+AES-256-GCM" }))
+    });
+    Json(val).into_response()
 }
 
 fn with_store<F>(mut f: F) -> Value
@@ -1470,6 +1514,7 @@ pub fn build_router() -> Router {
         .route("/health", get(health))
         .route("/mcp/tools", get(list_mcp_tools))
         .route("/mcp", post(mcp_rpc))
+        .route("/state", get(get_state).put(put_state))
         .route("/slice", post(slice_endpoint))
         .route("/inspect/stl", post(inspect_stl))
         .route("/inspect/gcode", post(inspect_gcode))

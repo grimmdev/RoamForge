@@ -83,4 +83,5 @@ docker compose --profile mcp up -d roamforge-mcp
 - `GET /` serves the full RoamForge web UI (when built into `server/static`).
 - `GET /health` returns slicer binary status and whether API key auth is enabled.
 - `POST /slice` (`multipart/form-data`) accepts `file`, `machine_json`, `process_json`, `filament_json`, optional `scale`, and optional `rotation_z_deg`, and returns `.gcode`.
+- `GET /state` and `PUT /state` read and write the server-side `AppDataStore` (presets, scripts, spools, history, printer configs) encrypted at rest with hybrid post-quantum encryption (`X25519 + ML-KEM-768 + HKDF-SHA256 + AES-256-GCM`). Requires `ROAMFORGE_API_KEY` when set.
 - `POST /mcp` serves the MCP HTTP JSON-RPC 2.0 endpoint.

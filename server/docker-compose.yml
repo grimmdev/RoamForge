@@ -5,10 +5,14 @@ services:
       dockerfile: native/roamforge_server/Dockerfile
     ports:
       - "8088:8787"
+    volumes:
+      - roamforge_data:/data
     environment:
       - PORT=8787
       - STATIC_DIR=/app/static
       - ENABLE_MCP=1
+      - STATE_FILE=/data/roamforge_state.enc.json
+      - STATE_KEY_FILE=/data/roamforge_state.key.json
       - SLICE_TIMEOUT_SEC=180
       # - ROAMFORGE_API_KEY=change-me
       # - PRINTER_URL=http://192.168.1.50:7125
@@ -27,9 +31,13 @@ services:
     command: []
     ports:
       - "8787:8787"
+    volumes:
+      - roamforge_mcp_data:/data
     environment:
       - PORT=8787
       - ENABLE_MCP=1
+      - STATE_FILE=/data/roamforge_state.enc.json
+      - STATE_KEY_FILE=/data/roamforge_state.key.json
       - SLICE_TIMEOUT_SEC=180
       # - ROAMFORGE_API_KEY=change-me
       # - PRINTER_URL=http://192.168.1.50:7125
@@ -38,3 +46,7 @@ services:
       # - CAMERA_SNAPSHOT_URL=http://192.168.1.50:8080/?action=snapshot
       # - MCP_TOOLS=get_server_health,slice_stl,get_printer_status,get_camera_snapshot
     restart: unless-stopped
+
+volumes:
+  roamforge_data:
+  roamforge_mcp_data:
