@@ -608,7 +608,7 @@ jobs:
   build-slicer-ios:
     name: Build iOS arm64 static libslic3r library
     if: ${{ (github.event.inputs.platforms || 'all') == 'all' || contains(github.event.inputs.platforms || 'all', 'ios') }}
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
