@@ -772,7 +772,7 @@ jobs:
           """
           open(p, "w", encoding="utf-8").write(s)
           PY
-          if [ -f _orca_build_ios/libroamforge_slicer_ios.a ] && [ -f _orca_build_ios/src/libslic3r/libslic3r.a ]; then
+          if [ -f _orca_build_ios/libroamforge_slicer_ios.a ] && find _orca_build_ios -name '*libslic3r*.a' | grep -q .; then
             echo "Reusing cached _orca_build_ios static archives (skipping rebuild)."
           else
           cmake -S _orca_headless_src -B _orca_build_ios -G Ninja \
