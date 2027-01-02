@@ -15,6 +15,13 @@
       "tintColor": "#3B82F6",
       "versions": [
         {
+          "version": "1.5.5",
+          "date": "2027-01-02",
+          "localizedDescription": "Release v1.5.5",
+          "downloadURL": "https://github.com/grimmdev/RoamForge/releases/download/v1.5.5/roamforge-ios-unsigned.ipa",
+          "size": 17325343
+        },
+        {
           "version": "1.5.4",
           "date": "2026-12-31",
           "localizedDescription": "Release v1.5.4",
